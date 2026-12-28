@@ -141,12 +141,18 @@ fn the_bridge_needs_a_key_and_a_url() {
 }
 
 #[test]
-fn serve_prints_no_key_into_a_pipe_and_ends_on_signals() {
+fn serve_prints_no_key_into_a_pipe() {
+    let server = Server::start();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let out = server.stdout.lock().unwrap().clone();
+    assert!(out.contains("owner.key") && !out.contains(&server.owner), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn serve_ends_on_signals() {
     for name in ["INT", "TERM"] {
         let mut server = Server::start();
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        let out = server.stdout.lock().unwrap().clone();
-        assert!(out.contains("owner.key") && !out.contains(&server.owner), "{out}");
         signal(&server.child, name);
         assert_eq!(wait(&mut server.child).code(), Some(0), "{name}");
     }

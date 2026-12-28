@@ -4,6 +4,7 @@ description = "Monumentum: the desktop window with the server in it, and the com
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "monumentum"

@@ -112,7 +112,8 @@ async fn workspaces_entries_and_looking_at_the_memory() {
     assert_eq!(status["mcp_url"], format!("{}/mcp", server.url));
     assert_eq!(status["data_dir"], server.data().to_str().unwrap());
     let command = status["stdio_command"].as_str().unwrap();
-    assert!(command.contains("monumentum-server mcp --data "), "{command}");
+    let program = format!("monumentum-server{} mcp --data ", std::env::consts::EXE_SUFFIX);
+    assert!(command.contains(&program), "{command}");
 
     let made = server.post("/api/workspaces", json!({ "name": "My App", "purpose": "An app." })).await;
     assert_eq!(made["name"], "my-app");
@@ -377,6 +378,7 @@ fn entry(workspace: &str, title: &str) -> NewEntry {
 
 #[tokio::test]
 async fn events_of_other_processes_reach_each_person_who_can_see_them() {
+    #[cfg_attr(not(unix), expect(unused_mut))]
     let mut server = Server::start();
     server.post("/api/workspaces", json!({ "name": "a", "purpose": "" })).await;
     server.post("/api/workspaces", json!({ "name": "b", "purpose": "" })).await;
@@ -410,11 +412,14 @@ async fn events_of_other_processes_reach_each_person_who_can_see_them() {
     all.until(3).await;
 
     // The server ends at once, also with an open stream.
-    let start = Instant::now();
-    signal(&server.child, "TERM");
-    all.ends().await;
-    assert!(wait(&mut server.child).success());
-    assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    #[cfg(unix)]
+    {
+        let start = Instant::now();
+        signal(&server.child, "TERM");
+        all.ends().await;
+        assert!(wait(&mut server.child).success());
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
 }
 
 #[tokio::test]

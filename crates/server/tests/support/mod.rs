@@ -47,6 +47,8 @@ pub fn wait(child: &mut Child) -> ExitStatus {
     }
 }
 
+/// Windows has no such signals, so the tests that use this are for Unix.
+#[cfg(unix)]
 pub fn signal(child: &Child, name: &str) {
     let status = Command::new("sh").arg("-c").arg(format!("kill -{name} {}", child.id())).status().unwrap();
     assert!(status.success());

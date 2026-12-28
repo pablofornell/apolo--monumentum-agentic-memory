@@ -454,7 +454,7 @@ mod tests {
         assert!(shown.contains("http://127.0.0.1:4748/#key=mm_secret"), "{shown}");
         assert!(shown.contains("not encrypted"));
         let logged = banner(addr, None, "mm_secret", Path::new("/data"), false);
-        assert!(!logged.contains("mm_secret") && logged.contains("/data/owner.key"), "{logged}");
+        assert!(!logged.contains("mm_secret") && logged.contains("owner.key"), "{logged}");
         let local = banner("127.0.0.1:1".parse().unwrap(), None, "k", Path::new("/d"), true);
         assert!(!local.contains("encrypted"));
         let public = public_address("https://x.io/m/").unwrap();
@@ -465,7 +465,12 @@ mod tests {
     #[test]
     fn the_stdio_command_survives_a_shell() {
         let command = stdio_command(Path::new("/opt/My Apps/it's"), Path::new("/tmp/a b"));
-        assert_eq!(command, r"'/opt/My Apps/it'\''s' mcp --data '/tmp/a b'");
+        let expected = if cfg!(windows) {
+            r#""/opt/My Apps/it's" mcp --data "/tmp/a b""#
+        } else {
+            r"'/opt/My Apps/it'\''s' mcp --data '/tmp/a b'"
+        };
+        assert_eq!(command, expected);
         assert_eq!(stdio_command(Path::new("/usr/bin/monumentum"), &default_data_dir()), "/usr/bin/monumentum mcp");
     }
 

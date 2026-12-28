@@ -4,6 +4,7 @@ description = "The engine of Monumentum: a shared, curated memory for AI agents"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 getrandom.workspace = true

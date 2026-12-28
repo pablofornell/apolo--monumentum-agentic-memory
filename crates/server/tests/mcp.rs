@@ -368,6 +368,7 @@ async fn secrets_are_not_in_the_log_or_in_the_files() {
 }
 
 /// How long a test lets a call wait for the lock, before and after the signal.
+#[cfg(unix)]
 const WHILE: std::time::Duration = std::time::Duration::from_millis(500);
 
 fn save_call(session: &str, title: &str) -> Value {
@@ -375,6 +376,7 @@ fn save_call(session: &str, title: &str) -> Value {
     json!({ "name": "memory_save", "arguments": arguments })
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_http_call_in_progress_ends_before_the_server_does() {
     let mut server = Server::start();
@@ -395,6 +397,7 @@ async fn an_http_call_in_progress_ends_before_the_server_does() {
 }
 
 /// A call that waits, a signal, and then the answer must still come.
+#[cfg(unix)]
 fn call_and_signal(mut mcp: Mcp, data: &std::path::Path) {
     mcp.initialize("x");
     let (_, context) = mcp.tool("memory_open", json!({ "workspace": "w" }));
@@ -411,12 +414,14 @@ fn call_and_signal(mut mcp: Mcp, data: &std::path::Path) {
     assert!(wait(&mut mcp.child).success());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_stdio_call_in_progress_ends_after_a_signal() {
     let dir = tempfile::tempdir().unwrap();
     call_and_signal(Mcp::local(dir.path(), &[]), dir.path());
 }
 
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bridge_call_in_progress_ends_after_a_signal() {
     let server = Server::start();
