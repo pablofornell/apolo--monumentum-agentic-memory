@@ -41,6 +41,8 @@ fn wrong_use_is_2_and_help_is_0() {
         &["key", "add"],
         &["search"],
         &["export"],
+        &["delete"],
+        &["delete", "e_1", "--workspace", "w"],
     ] {
         let got = run(args);
         assert_eq!(got.code, 2, "{args:?}: {}", got.err);
@@ -238,4 +240,28 @@ fn the_export_writes_a_page() {
     assert!(page.starts_with("---\n") && page.contains("title: \"Ports\""), "{page}");
     assert!(page.contains("The server uses 4748.") && page.contains("https://example.org/ports"), "{page}");
     assert!(std::fs::read_to_string(target.join("w/index.md")).unwrap().contains("(net/ports.md)"));
+}
+
+#[test]
+fn delete_shows_what_goes_and_needs_a_yes() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut mcp = Mcp::local(temp.path(), &[]);
+    mcp.initialize("tester");
+    let session = session_of(&mcp.tool("memory_open", json!({ "workspace": "typo" })).1);
+    let save = json!({ "session": session, "type": "fact", "title": "Heron", "content": "Text." });
+    let entry: Value = serde_json::from_str(&mcp.tool("memory_save", save).1).unwrap();
+    let id = entry["id"].as_str().unwrap();
+    assert!(mcp.end().success());
+
+    let look = on(temp.path(), &["delete", id]);
+    assert_eq!(look.code, 2);
+    assert!(look.out.contains("Heron") && look.err.contains("--yes"), "{}", look.err);
+    assert!(on(temp.path(), &["search", "heron"]).out.contains(id));
+    // One wrong name stops all.
+    assert_eq!(on(temp.path(), &["delete", id, "e_0000000000", "--yes"]).code, 1);
+    assert!(on(temp.path(), &["search", "heron"]).out.contains(id));
+    assert_eq!(on(temp.path(), &["delete", id, "--yes"]).code, 0);
+    assert!(on(temp.path(), &["search", "heron"]).out.contains("No result"));
+    assert_eq!(on(temp.path(), &["delete", "--workspace", "typo", "--yes"]).code, 0);
+    assert!(!on(temp.path(), &["status"]).out.contains("typo"));
 }

@@ -6,6 +6,7 @@
 mod access;
 mod changes;
 mod clock;
+mod erase;
 mod error;
 mod export;
 mod feedback;
@@ -35,12 +36,19 @@ use search::Wanted;
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 /// The SHA-256 of a request key. It comes from the original text: two keys can differ only in a part that looks like
 /// a secret, and the database must not have that part.
 fn request_key(key: Option<String>) -> Result<Option<String>> {
     Ok(input::optional("request_key", key.as_deref(), 200)?.map(|key| store::sha256(&key)))
+}
+
+/// The limit that applies, and a line for the caller if it is not the one that they gave.
+fn limited(wanted: Option<usize>, default: usize, most: usize) -> (usize, String) {
+    let wanted = wanted.unwrap_or(default);
+    let limit = wanted.clamp(1, most);
+    let note = format!("\n`limit` was changed from {wanted} to {limit}: it can be 1 to {most}.\n");
+    (limit, if limit == wanted { String::new() } else { note })
 }
 
 /// The memory in one file. It is cheap to clone, and all clones use the same connection.
@@ -94,7 +102,7 @@ impl Engine {
         let (actor, input, _) = Self::enter(actor, input)?;
         self.write(|tx| {
             let (session, created) = feedback::open(tx, &actor, &input)?;
-            let (context, shown) = render::context(tx, &session, created, input.budget)?;
+            let (context, shown) = render::context(tx, &actor, &session, created, input.budget)?;
             let place = (session.workspace.as_str(), None);
             feedback::log_shown(tx, &actor, &session, ActionKind::Context, &shown, place)?;
             Ok(Opened { session: session.id, workspace: session.workspace, created, context })
@@ -104,7 +112,8 @@ impl Engine {
     /// Gives compact text for a model. `find` is the search for people.
     pub fn search(&self, actor: &Actor, input: SearchInput) -> Result<String> {
         let (actor, input, _) = Self::enter(actor, input)?;
-        input::at_most("query", input.query.chars().count(), 2000)?;
+        input::short("query", &input.query, 2000)?;
+        let (limit, note) = limited(input.limit, 10, 50);
         let (session, main, result, text) = self.read_only(|tx| {
             let session = feedback::current(tx, &actor, Action::Read, &input.session)?;
             let main = match &input.workspace {
@@ -115,18 +124,21 @@ impl Engine {
                 }
                 None => session.workspace.clone(),
             };
+            let scope = workspace::with_shared(&main)?;
+            let types = input.types.as_deref().filter(|types| !types.is_empty());
+            search::check_types(tx, &scope, types.unwrap_or_default())?;
             let result = search::search(
                 tx,
                 &Wanted {
                     text: &input.query,
                     prefix: true,
-                    scope: &workspace::with_shared(&main)?,
-                    types: input.types.as_deref().filter(|types| !types.is_empty()),
+                    scope: &scope,
+                    types,
                     include_hidden: input.include_hidden.unwrap_or(false),
-                    limit: input.limit.unwrap_or(10).clamp(1, 50),
+                    limit,
                 },
             )?;
-            let text = render::search_result(tx, &result)?;
+            let text = render::search_result(tx, &result)? + &note;
             Ok((session, main, result, text))
         })?;
         // The search itself does not need the write lock.
@@ -181,6 +193,12 @@ impl Engine {
 
     pub fn upkeep(&self, actor: &Actor, input: UpkeepInput) -> Result<String> {
         let (actor, input, _) = Self::enter(actor, input)?;
+        if input.mode == UpkeepMode::Sleep && (input.brief.is_some() || input.subject.is_some()) {
+            return Err(Error::invalid(
+                "`brief` and `subject` are only for the mode `compile`.",
+                "Remove them, or use the mode `compile`.",
+            ));
+        }
         let (session, checked) = self.read_only(|tx| {
             let session = feedback::current(tx, &actor, Action::Curate, &input.session)?;
             let scope = Some(serde_json::to_string(&[&session.workspace])?);
@@ -192,8 +210,10 @@ impl Engine {
         })?;
         // The texts are compared while other calls use the database.
         let health = checked.map(upkeep::Checked::finish).unwrap_or_default();
-        let limit = input.limit.unwrap_or(20).clamp(1, 100);
-        self.read_only(|tx| render::upkeep(tx, &session.workspace, input.mode, limit, &health))
+        let (default, most) = if input.brief == Some(true) { (200, 500) } else { (20, 100) };
+        let (limit, note) = limited(input.limit, default, most);
+        let text = self.read_only(|tx| render::upkeep(tx, &session.workspace, &input, limit, &health))?;
+        Ok(text + &note)
     }
 
     pub fn change(&self, actor: &Actor, input: ChangeInput) -> Result<ChangeReceipt> {
@@ -215,6 +235,29 @@ impl Engine {
     pub fn close_session(&self, actor: &Actor, input: CloseInput) -> Result<CloseReceipt> {
         let (actor, input, redacted) = Self::enter(actor, input)?;
         self.write(|tx| feedback::close(tx, &actor, &input, redacted))
+    }
+
+    // --- Deleting for ever ---------------------------------------------------------------------------------------------
+
+    fn erase(&self, work: impl FnOnce(&Transaction) -> Result<()>) -> Result<()> {
+        self.write(work)?;
+        erase::compact(&self.conn.lock().unwrap_or_else(PoisonError::into_inner));
+        Ok(())
+    }
+
+    pub fn delete_entry(&self, actor: &Actor, id: &str) -> Result<()> {
+        let (actor, id, _) = Self::enter(actor, id.to_string())?;
+        self.erase(|tx| erase::item(tx, &actor, &id, ItemKind::Entry))
+    }
+
+    pub fn delete_page(&self, actor: &Actor, id: &str) -> Result<()> {
+        let (actor, id, _) = Self::enter(actor, id.to_string())?;
+        self.erase(|tx| erase::item(tx, &actor, &id, ItemKind::Page))
+    }
+
+    pub fn delete_workspace(&self, actor: &Actor, name: &str) -> Result<()> {
+        let (actor, name, _) = Self::enter(actor, name.to_string())?;
+        self.erase(|tx| erase::workspace(tx, &actor, &name))
     }
 
     // --- Workspaces ---------------------------------------------------------------------------------------------------
@@ -331,7 +374,7 @@ impl Engine {
     /// The search for people. It does not count as "shown", and it is not in the log.
     pub fn find(&self, actor: &Actor, query: FindQuery) -> Result<SearchResult> {
         let (actor, query, _) = Self::enter(actor, query)?;
-        input::at_most("q", query.q.chars().count(), 2000)?;
+        input::short("q", &query.q, 2000)?;
         self.read_only(|tx| {
             let scope = match query.workspace.as_deref() {
                 None => access::scope(&actor, None)?,
@@ -434,10 +477,10 @@ impl Engine {
     /// Writes when a key was used. It is only information, so it never waits, and it never stops the caller.
     fn touch_key(&self, id: &str) {
         let Ok(conn) = self.conn.try_lock() else { return };
-        if conn.busy_timeout(Duration::ZERO).is_ok() {
+        if store::wait_for_locks(&conn, false).is_ok() {
             let _ = keys::touch(&conn, id);
         }
-        let _ = conn.busy_timeout(store::BUSY_TIMEOUT);
+        let _ = store::wait_for_locks(&conn, true);
     }
 
     /// The key in `owner.key`, next to the database. It is made if it does not exist.

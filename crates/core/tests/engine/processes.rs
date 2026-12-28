@@ -98,3 +98,18 @@ fn processes_that_send_the_same_request_make_one_entry() {
     assert_eq!(all.total, 20);
     assert!(all.items.iter().all(|entry| entry.revision == 1 && entry.repeats == 0));
 }
+
+/// A writer that holds the lock for longer than the old limit of a look does not make the others fail.
+#[test]
+fn a_writer_waits_for_a_long_transaction() {
+    let m = memory();
+    let s = m.open("app");
+    let other = rusqlite::Connection::open(m.path()).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1_500));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    m.save(&s, "note", "Patient", "It waited.");
+    release.join().unwrap();
+}

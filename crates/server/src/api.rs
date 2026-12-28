@@ -26,13 +26,13 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/api/status", get(status))
         .route("/api/workspaces", get(workspaces).post(create_workspace))
-        .route("/api/workspaces/{name}", patch(patch_workspace))
+        .route("/api/workspaces/{name}", patch(patch_workspace).delete(delete_workspace))
         .route("/api/overview", get(overview))
         .route("/api/graph", get(graph))
         .route("/api/entries", get(entries).post(create_entry))
-        .route("/api/entries/{id}", get(entry).patch(patch_entry))
+        .route("/api/entries/{id}", get(entry).patch(patch_entry).delete(delete_entry))
         .route("/api/pages", get(pages))
-        .route("/api/pages/{id}", get(page).patch(patch_page))
+        .route("/api/pages/{id}", get(page).patch(patch_page).delete(delete_page))
         .route("/api/pages/{id}/revisions/{n}", get(page_revision))
         .route("/api/changes", get(changes).post(create_change))
         .route("/api/changes/{id}", get(change))
@@ -228,6 +228,14 @@ async fn patch_workspace(
     call(app, caller, move |engine, actor| engine.patch_workspace(actor, &name, input)).await
 }
 
+async fn delete_workspace(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    Segments(name): Segments<String>,
+) -> Answer<Value> {
+    call(app, caller, move |engine, actor| engine.delete_workspace(actor, &name).map(|()| json!({ "ok": true }))).await
+}
+
 async fn overview(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
@@ -277,6 +285,14 @@ async fn patch_entry(
     call(app, caller, move |engine, actor| engine.patch_entry(actor, &id, input)).await
 }
 
+async fn delete_entry(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    Segments(id): Segments<String>,
+) -> Answer<Value> {
+    call(app, caller, move |engine, actor| engine.delete_entry(actor, &id).map(|()| json!({ "ok": true }))).await
+}
+
 async fn pages(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
@@ -308,6 +324,14 @@ async fn patch_page(
     Body(input): Body<PagePatch>,
 ) -> Answer<Page> {
     call(app, caller, move |engine, actor| engine.patch_page(actor, &id, input)).await
+}
+
+async fn delete_page(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    Segments(id): Segments<String>,
+) -> Answer<Value> {
+    call(app, caller, move |engine, actor| engine.delete_page(actor, &id).map(|()| json!({ "ok": true }))).await
 }
 
 async fn changes(

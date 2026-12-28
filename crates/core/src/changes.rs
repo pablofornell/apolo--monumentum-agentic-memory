@@ -254,9 +254,16 @@ impl<'a> Plan<'a> {
                 });
                 Ok(())
             }
-            Operation::Skip { entry, reason } => {
-                self.entry(entry, false)?;
-                self.skipped.push((entry.clone(), input::line("reason", reason, 500)?));
+            Operation::Skip { entries, reason } => {
+                input::at_most("entries", entries.len(), 500)?;
+                if entries.is_empty() {
+                    return Err(Error::invalid("`skip` has no entries.", "Give at least one id in `entries`."));
+                }
+                let reason = input::line("reason", reason, 500)?;
+                for entry in entries {
+                    self.entry(entry, false)?;
+                    self.skipped.push((entry.clone(), reason.clone()));
+                }
                 Ok(())
             }
         }
@@ -467,23 +474,22 @@ impl<'a> Plan<'a> {
 
     /// The three reasons to ask a person first. They look at the state before the change.
     fn look_for_holds(&mut self) -> Result<()> {
-        let mut touched: Vec<&str> = Vec::new();
         for page in &self.pages {
-            touched.push(&page.id);
             let retires = page.before.as_ref().is_some_and(Text::live) && !page.now.live();
-            // Also when a person checked an older revision: two small changes must not do what one cannot.
-            let marked = first(
-                self.conn,
-                "SELECT pinned OR EXISTS (SELECT 1 FROM revision r WHERE r.item = item.id AND r.verified_by IS NOT NULL)
-                 FROM item WHERE id = ?",
-                [&page.id],
-                |row| row.get::<_, bool>(0),
-            )?;
-            if retires && marked == Some(true) {
+            let pinned = first(self.conn, "SELECT pinned FROM item WHERE id = ?", [&page.id], |row| row.get(0))?;
+            if retires && pinned == Some(true) {
                 self.held_because.insert("verified");
             }
         }
-        touched.extend(self.links.iter().map(|link| link.page.as_str()));
+        let pages = self.pages.iter().map(|page| page.id.as_str());
+        let mut touched: Vec<&str> = pages.chain(self.links.iter().map(|link| link.page.as_str())).collect();
+        for page in &touched {
+            // Also when a person checked an older revision: two small changes must not do what one cannot.
+            let verified = "SELECT 1 FROM revision WHERE item = ? AND verified_by IS NOT NULL LIMIT 1";
+            if first(self.conn, verified, [page], |_| Ok(()))?.is_some() {
+                self.held_because.insert("verified");
+            }
+        }
         touched.extend(self.superseded.iter().map(|planned| planned.old.as_str()));
         touched.extend(self.skipped.iter().map(|(entry, _)| entry.as_str()));
         for id in touched {
@@ -668,7 +674,7 @@ fn set_link(conn: &Connection, page: &str, target: &str, kind: LinkKind, there: 
     Ok(())
 }
 
-/// Two items that replace each other would both be hidden.
+/// Two items that replace each other would both be hidden, and a page cannot be a part of itself.
 fn refuse_circles(conn: &Connection, effects: &Effects) -> Result<()> {
     let changed = effects.pages.iter().map(|page| &page.id).chain(effects.superseded.iter().map(|(old, _)| old));
     for id in changed {
@@ -690,10 +696,34 @@ fn refuse_circles(conn: &Connection, effects: &Effects) -> Result<()> {
             .with(json!({ "differences": [{ "id": id }] })));
         }
     }
+    for link in effects.links.iter().filter(|link| link.kind == LinkKind::PartOf) {
+        if !link_exists(conn, &link.page, &link.target, link.kind)? {
+            continue;
+        }
+        let circle = first(
+            conn,
+            "WITH RECURSIVE whole(name) AS (
+               SELECT ?2 UNION
+               SELECT l.target FROM whole JOIN item p ON p.kind = 'page' AND p.name = whole.name AND p.live
+                 AND p.workspace = (SELECT workspace FROM item WHERE id = ?1)
+               JOIN link l ON l.page = p.id AND l.kind = 'part_of')
+             SELECT name FROM item WHERE id = ?1 AND name IN (SELECT name FROM whole)",
+            [&link.page, &link.target],
+            |row| row.get::<_, String>(0),
+        )?;
+        if let Some(address) = circle {
+            return Err(Error::new(
+                Code::Conflict,
+                format!("`{address}` would be a part of itself, because `{}` is already a part of it.", link.target),
+                "Remove the other `part_of` link first, or use the kind `related`.",
+            )
+            .with(json!({ "differences": [{ "id": link.page }] })));
+        }
+    }
     Ok(())
 }
 
-fn from_row(row: &Row) -> rusqlite::Result<Change> {
+pub fn from_row(row: &Row) -> rusqlite::Result<Change> {
     Ok(Change {
         id: row.get("id")?,
         workspace: row.get("workspace")?,
@@ -709,6 +739,7 @@ fn from_row(row: &Row) -> rusqlite::Result<Change> {
         decided_by: row.get("decided_by")?,
         decided_at: row.get("decided_at")?,
         comment: row.get("comment")?,
+        erased: row.get("erased")?,
     })
 }
 
@@ -825,6 +856,13 @@ pub fn reject(conn: &Connection, actor: &Actor, id: &str, comment: &str) -> Resu
 /// Restores the state before the change, as new revisions.
 pub fn undo(conn: &Connection, actor: &Actor, id: &str, comment: &str) -> Result<Change> {
     let change = to_decide(conn, actor, id, ChangeState::Applied)?;
+    if change.erased {
+        return Err(Error::new(
+            Code::WrongState,
+            "A part of this change was deleted for ever, so the state before it is not known.",
+            "Correct the other pages of this change with a new change.",
+        ));
+    }
     let comment = input::optional("comment", Some(comment), 5000)?;
     let Json(effects): Json<Effects> =
         conn.query_row("SELECT effects FROM change WHERE id = ?", [id], |row| row.get(0))?;
@@ -853,14 +891,21 @@ pub fn undo(conn: &Connection, actor: &Actor, id: &str, comment: &str) -> Result
     }
     refuse_circles(conn, &effects)?;
     for entry in &effects.behind {
-        count(conn, entry, None, FactKind::Undone)?;
+        // A person can delete an entry that a page cites.
+        if exists(conn, entry)? {
+            count(conn, entry, None, FactKind::Undone)?;
+        }
     }
 
     let pages = effects.pages.iter().map(|page| &page.id).chain(effects.links.iter().map(|link| &link.page));
     let mut about: BTreeSet<&String> = pages.chain(effects.superseded.iter().map(|(old, _)| old)).collect();
     let items: Vec<String> = about.iter().map(|id| id.to_string()).collect();
     if about.is_empty() {
-        about.extend(effects.skipped.iter().map(|(entry, _)| entry));
+        for (entry, _) in &effects.skipped {
+            if exists(conn, entry)? {
+                about.insert(entry);
+            }
+        }
     }
     if let Some(comment) = &comment {
         let title: String = format!("Undone: {}", change.note).chars().take(journal::MAX_TITLE).collect();
@@ -878,6 +923,10 @@ pub fn undo(conn: &Connection, actor: &Actor, id: &str, comment: &str) -> Result
     let text = comment.as_deref().unwrap_or(&change.note);
     log(conn, actor, &change.workspace, None, ActionKind::Undo, &items, Some(text))?;
     decide(conn, actor, id, ChangeState::Undone, comment.as_deref())
+}
+
+fn exists(conn: &Connection, id: &str) -> Result<bool> {
+    Ok(first(conn, "SELECT 1 FROM item WHERE id = ?", [id], |_| Ok(()))?.is_some())
 }
 
 /// An undo never removes the work that came after the change. What counts is the content: a later change that was

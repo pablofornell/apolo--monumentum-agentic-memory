@@ -8,6 +8,12 @@ pub fn text(field: &str, value: &str, max: usize) -> Result<String> {
     if value.is_empty() {
         return Err(Error::invalid(format!("`{field}` is empty."), format!("Send text in `{field}`.")));
     }
+    short(field, value, max)?;
+    Ok(value.to_string())
+}
+
+/// Refuses a text with too many characters.
+pub fn short(field: &str, value: &str, max: usize) -> Result<()> {
     let length = value.chars().count();
     if length > max {
         return Err(Error::invalid(
@@ -15,7 +21,7 @@ pub fn text(field: &str, value: &str, max: usize) -> Result<String> {
             "Make it shorter, or divide it into parts that each have one subject.",
         ));
     }
-    Ok(value.to_string())
+    Ok(())
 }
 
 /// Text on one line. Not empty.

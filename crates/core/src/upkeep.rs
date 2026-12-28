@@ -6,6 +6,7 @@ use crate::model::*;
 use crate::similar;
 use crate::store::all;
 use rusqlite::Connection;
+use std::collections::{BTreeSet, HashMap};
 
 /// The entries that wait for a page: candidates first, then the most useful and fresh ones.
 pub fn queue(conn: &Connection, scope: &Option<String>, limit: usize) -> Result<Vec<Entry>> {
@@ -16,6 +17,46 @@ pub fn queue(conn: &Connection, scope: &Option<String>, limit: usize) -> Result<
         (scope, limit as i64),
         journal::from_row,
     )
+}
+
+/// More entries than this are too many for one subject, if a word of fewer entries is there.
+const SUBJECT: usize = 60;
+
+/// The subject of each entry: the word of its topic and title that it shares with the most other entries.
+pub fn subjects(entries: &[Entry]) -> Vec<String> {
+    const EMPTY: &str = " about after all and are but can con como cuando del desde does each esta este for from has have \
+        hay into its las los más must new not now one only out over para pero por que should sin sobre some that the \
+        their then there this una uno use used uses using was when where which will with without you your ";
+    let words: Vec<BTreeSet<String>> = entries
+        .iter()
+        .map(|entry| {
+            let words = similar::words(&format!("{} {}", entry.topic.as_deref().unwrap_or_default(), entry.title));
+            let good = |word: &String| {
+                word.chars().count() >= 3
+                    && !word.chars().all(|c| c.is_ascii_digit())
+                    && !EMPTY.contains(&format!(" {word} "))
+            };
+            words.into_iter().filter(good).collect()
+        })
+        .collect();
+    let mut frequency: HashMap<&str, usize> = HashMap::new();
+    for word in words.iter().flatten() {
+        *frequency.entry(word).or_default() += 1;
+    }
+    let choose = |words: &BTreeSet<String>| -> Option<String> {
+        let shared = words.iter().map(|word| (frequency[word.as_str()], word)).filter(|(count, _)| *count > 1);
+        // The largest group that is not too large, else the smallest one. Of two, the longer word says more.
+        let rank = |count: usize| if count <= SUBJECT { (1, count) } else { (0, usize::MAX - count) };
+        let best = shared.max_by_key(|(count, word)| (rank(*count), word.chars().count()));
+        best.map(|(_, word)| word.clone())
+    };
+    let chosen: Vec<Option<String>> = words.iter().map(choose).collect();
+    let mut members: HashMap<&String, usize> = HashMap::new();
+    for word in chosen.iter().flatten() {
+        *members.entry(word).or_default() += 1;
+    }
+    let name = |word: &Option<String>| word.clone().filter(|word| members[word] > 1);
+    chosen.iter().map(|word| name(word).unwrap_or_else(|| "other".into())).collect()
 }
 
 fn count(number: i64, one: &str) -> String {
@@ -76,6 +117,17 @@ pub fn check(conn: &Connection, scope: &Option<String>) -> Result<Checked> {
         ))?,
         ..Health::default()
     };
+    health.stale_sources.extend(find(format!(
+        "SELECT p.id, w.correction, p.title,
+                'A person corrected the source ' || w.item || '. Read the correction, and cite it in the page'
+         FROM item p JOIN wrong_source w ON w.page = p.id WHERE p.live AND {inside} ORDER BY p.name, w.seq"
+    ))?);
+    health.stale_sources.extend(find(format!(
+        "SELECT p.id, NULL, p.title, 'The source ' || s.ref || ' was deleted'
+         FROM source s JOIN item p ON p.id = s.page
+         WHERE p.live AND s.kind = 'entry' AND {inside} AND NOT EXISTS (SELECT 1 FROM item e WHERE e.id = s.ref)
+         ORDER BY p.name, s.rowid"
+    ))?);
     for entry in queue(conn, scope, usize::MAX >> 1)? {
         let uses = count(entry.used_count, "use");
         let finding = Finding { ids: vec![entry.id], title: entry.title, detail: format!("{}, {uses}", entry.r#type) };

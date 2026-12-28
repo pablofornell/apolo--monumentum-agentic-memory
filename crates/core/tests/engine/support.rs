@@ -82,6 +82,22 @@ impl Memory {
         ids
     }
 
+    /// Closes the memory, makes its file one of schema version 2, and opens it again.
+    pub fn reopened_from_version_2(self, more: &str) -> Self {
+        let Memory { engine, clock, dir } = self;
+        drop(engine);
+        let path = dir.path().join("memory.db");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(&format!(
+                "DROP INDEX item_replaced; DROP TABLE trace; DROP TRIGGER item_deleted;
+                 ALTER TABLE change DROP COLUMN erased; ALTER TABLE receipt DROP COLUMN text;
+                 PRAGMA user_version = 2; {more}"
+            ))
+            .unwrap();
+        Memory { engine: Engine::open(path, clock.clone()).unwrap(), clock, dir }
+    }
+
     /// The files of the memory that have this text in them.
     pub fn files_with(&self, text: &str) -> Vec<String> {
         let has = |path: &PathBuf| {
@@ -101,6 +117,14 @@ impl Memory {
 
     pub fn open(&self, workspace: &str) -> String {
         self.open_as(&agent("ada"), workspace)
+    }
+
+    pub fn context(&self, workspace: &str) -> String {
+        self.engine.open_session(&agent("ada"), input(serde_json::json!({ "workspace": workspace }))).unwrap().context
+    }
+
+    pub fn read(&self, session: &str, items: &[&str]) -> Result<String> {
+        self.engine.read(&agent("ada"), input(serde_json::json!({ "session": session, "items": items })))
     }
 
     pub fn save(&self, session: &str, kind: &str, title: &str, content: &str) -> String {

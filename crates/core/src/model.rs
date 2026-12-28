@@ -167,6 +167,7 @@ text_enum! {
         Undo = "undo",
         Correct = "correct",
         Mark = "mark",
+        Delete = "delete",
     }
 }
 
@@ -271,6 +272,8 @@ pub struct Page {
     // Calculated on read.
     pub usefulness: f64,
     pub in_force: bool,
+    /// A person corrected a source, and the page does not know it.
+    pub outdated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +300,8 @@ pub struct Change {
     pub decided_by: Option<String>,
     pub decided_at: Option<i64>,
     pub comment: Option<String>,
+    /// A part of it was deleted for ever.
+    pub erased: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -370,6 +375,8 @@ pub struct PageDetail {
     pub links_out: Vec<LinkInfo>,
     pub links_in: Vec<LinkInfo>,
     pub corrections: Vec<Entry>,
+    /// The corrections that make the page outdated.
+    pub source_corrections: Vec<Entry>,
     pub revisions: Vec<PageRevisionInfo>,
 }
 
@@ -380,7 +387,7 @@ pub struct SourceInfo {
     pub title: Option<String>,
     pub entry_revision: Option<i64>,
     pub current_revision: Option<i64>,
-    /// `ok`, `revised`, `superseded` or `expired`.
+    /// `ok`, `revised`, `superseded`, `expired`, `corrected` or `deleted`.
     pub state: String,
 }
 
@@ -624,6 +631,9 @@ pub struct SaveReceipt {
     /// How many secrets were removed.
     pub redacted: usize,
     pub similar: Vec<Similar>,
+    /// What the caller must know about this save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -654,6 +664,9 @@ pub struct CloseReceipt {
     /// Named items that do not count: maintenance, or written by this session.
     pub not_counted: usize,
     pub redacted: usize,
+    /// Why something did not count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 // --- Inputs of the MCP tools ------------------------------------------------------------------------------------------
@@ -700,7 +713,8 @@ pub struct SearchInput {
 pub struct ReadInput {
     /// The session id from `memory_open`.
     pub session: String,
-    /// Ids (`e_…`, `p_…`) or page addresses (`build/cargo-limits`). Maximum 20.
+    /// Ids (`e_…`, `p_…`) or page addresses (`build/cargo-limits`). Maximum 20. `@` and a number at the end gives the
+    /// text of an older revision: `e_…@1`.
     pub items: Vec<String>,
 }
 
@@ -732,9 +746,17 @@ pub struct UpkeepInput {
     /// The session id from `memory_open`. Use a session with the purpose `maintenance`.
     pub session: String,
     pub mode: UpkeepMode,
-    /// The maximum number of items for each part of the work: default 20, maximum 100.
+    /// The maximum number of items for each part of the work: default 20, maximum 100. With `brief`: default 200,
+    /// maximum 500.
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Only for `compile`: the ids and the titles of the waiting entries, grouped by subject, without their texts.
+    /// Start with it when many entries wait.
+    #[serde(default)]
+    pub brief: Option<bool>,
+    /// Only for `compile`: only the waiting entries of this subject, as `brief` names it.
+    #[serde(default)]
+    pub subject: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -807,8 +829,27 @@ pub enum Operation {
         /// The id of the entry that replaces it.
         by: String,
     },
-    /// Take an entry out of the compile queue, because it does not need a page.
-    Skip { entry: String, reason: String },
+    /// Take entries out of the compile queue, because they do not need a page.
+    Skip {
+        /// The ids of the entries. Maximum 500.
+        #[serde(alias = "entry", deserialize_with = "one_or_many")]
+        entries: Vec<String>,
+        reason: String,
+    },
+}
+
+/// Version 0.1 had one id here, and its changes are still in the database.
+fn one_or_many<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged, expecting = "expected the id of an entry, or an array of ids")]
+    enum Ids {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Ids::deserialize(input)? {
+        Ids::One(id) => vec![id],
+        Ids::Many(ids) => ids,
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

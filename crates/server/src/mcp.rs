@@ -94,7 +94,8 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             "Open the memory",
             "Call this first, before you start a task. Give the workspace (the name of the project or repository) and \
              your task. It returns a session id for all other calls, and what the memory knows: corrections by people, \
-             the most useful items and the map of the pages. For compile or sleep, use `purpose: \"maintenance\"`.",
+             the changes that wait for a person, those that a person rejected with the reason, the most useful items and \
+             the map of the pages. For compile or sleep, use `purpose: \"maintenance\"`.",
             schema::<OpenInput>(),
             (false, false, false),
         ),
@@ -112,7 +113,8 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             Reader,
             "Read items",
             "Read the full text of entries and pages, with their sources and the corrections about them. Use it when a \
-             search result or the context shows an item that matters for the task, and before you change a page.",
+             search result or the context shows an item that matters for the task, and before you change a page. An id \
+             with `@1` gives the text of revision 1.",
             schema::<ReadInput>(),
             (true, false, true),
         ),
@@ -132,7 +134,8 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             Curator,
             "Get upkeep work",
             "Get the work to tidy the memory, when a person asks for it: `compile` turns waiting entries into pages, \
-             `sleep` fixes duplicates, broken links and old pages. It changes nothing: send your work with \
+             `sleep` fixes duplicates, broken links and old pages. When many entries wait, start with `brief: true`: it \
+             gives ids and titles by subject. It changes nothing: send your work with \
              `memory_change`. Use a session with the purpose `maintenance`.",
             schema::<UpkeepInput>(),
             (true, false, true),
@@ -141,7 +144,7 @@ static TOOLS: LazyLock<Vec<ToolSpec>> = LazyLock::new(|| {
             "memory_change",
             Curator,
             "Change pages",
-            "Create, update, link or retire pages of the knowledge base, or mark an entry as replaced or not needed. \
+            "Create, update, link or retire pages of the knowledge base, or mark entries as replaced or not needed. \
              All operations apply, or none. A change that touches what a person protected, corrected or verified waits \
              for a person: this is normal.",
             schema::<ChangeInput>(),

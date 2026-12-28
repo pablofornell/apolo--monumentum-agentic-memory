@@ -10,12 +10,34 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, 
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior};
 use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SCHEMA_VERSION: i64 = 2;
-pub const BUSY_TIMEOUT: Duration = Duration::from_secs(15);
+const SCHEMA_VERSION: i64 = 3;
+/// How long a call waits for the write lock of a different process.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Waits for a lock. The handler of SQLite waits up to 100 ms between two looks, and longer the more it has waited. So
+/// with many writers, the one that waits the longest finds the lock free the least often, until it fails. Here, who
+/// waited long looks more often. The time is not regular, so that two processes do not look at the same moments.
+fn wait_for_lock(looks: i32) -> bool {
+    thread_local!(static SINCE: Cell<Option<Instant>> = const { Cell::new(None) });
+    if looks == 0 {
+        SINCE.set(Some(Instant::now()));
+    }
+    let waited = SINCE.get().map_or(Duration::ZERO, |since| since.elapsed());
+    let longest = if waited < Duration::from_secs(1) { 8_000 } else { 2_000 };
+    let chance = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |now| now.subsec_nanos() / 100);
+    std::thread::sleep(Duration::from_micros(u64::from(500 + chance % longest)));
+    waited < BUSY_TIMEOUT
+}
+
+/// Turns the wait for the lock on. Without it, a call that finds a lock fails at once.
+pub fn wait_for_locks(conn: &Connection, on: bool) -> rusqlite::Result<()> {
+    conn.busy_handler(on.then_some(wait_for_lock as fn(i32) -> bool))
+}
 
 pub fn open(path: &Path, clock: Arc<dyn Clock>) -> Result<Connection> {
     if let Some(dir) = path.parent() {
@@ -23,9 +45,12 @@ pub fn open(path: &Path, clock: Arc<dyn Clock>) -> Result<Connection> {
     }
     private_file(path)?;
     let mut conn = Connection::open(path)?;
-    conn.busy_timeout(BUSY_TIMEOUT)?;
+    wait_for_locks(&conn, true)?;
     use_wal(&conn)?;
-    conn.execute_batch("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;")?;
+    conn.execute_batch(
+        "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY;
+         PRAGMA secure_delete = ON;",
+    )?;
     conn.set_prepared_statement_cache_capacity(128);
     add_functions(&conn, clock)?;
     create_schema(&mut conn)?;
@@ -43,7 +68,7 @@ fn private_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The busy timeout does not apply when two processes change the journal mode at the same time.
+/// The wait for a lock does not apply when two processes change the journal mode at the same time.
 fn use_wal(conn: &Connection) -> Result<()> {
     let start = Instant::now();
     loop {
@@ -72,17 +97,33 @@ fn create_schema(conn: &mut Connection) -> Result<()> {
             )?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
-        // Version 1 found repetitions with a comparison of words, and had request keys as text.
-        1 => {
+        SCHEMA_VERSION => {}
+        old @ (1 | 2) => {
+            if old == 1 {
+                // It found repetitions with a comparison of words, and had request keys as text.
+                tx.execute_batch(
+                    "ALTER TABLE item ADD COLUMN same TEXT;
+                     CREATE INDEX item_same ON item(workspace, same) WHERE kind = 'entry';
+                     UPDATE item SET same = same_key(title, body) WHERE kind = 'entry';
+                     UPDATE receipt SET request_key = sha256(request_key);",
+                )?;
+            }
+            // Version 2 found similar entries with the index of the search, and could not delete.
             tx.execute_batch(
-                "ALTER TABLE item ADD COLUMN same TEXT;
-                 CREATE INDEX item_same ON item(workspace, same) WHERE kind = 'entry';
-                 UPDATE item SET same = same_key(title, body) WHERE kind = 'entry';
-                 UPDATE receipt SET request_key = sha256(request_key);",
+                "CREATE INDEX item_replaced ON item(superseded_by) WHERE superseded_by IS NOT NULL;
+                 CREATE TABLE trace (hash INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (hash, seq)) WITHOUT ROWID;
+                 INSERT OR IGNORE INTO trace(hash, seq)
+                   SELECT j.value, i.seq FROM item i, json_each(traces(i.workspace, i.title || ' ' || i.body)) j
+                   WHERE i.kind = 'entry';
+                 ALTER TABLE change ADD COLUMN erased INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE receipt ADD COLUMN text TEXT;
+                 CREATE TRIGGER item_deleted AFTER DELETE ON item BEGIN
+                   INSERT INTO fts(fts, rowid, title, name, body)
+                   VALUES ('delete', old.seq, old.title, old.name, old.body);
+                 END;",
             )?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
-        SCHEMA_VERSION => {}
         version => {
             return Err(Error::invalid(
                 format!("This memory has the version {version}. This program reads the version {SCHEMA_VERSION}."),
@@ -122,9 +163,13 @@ fn add_functions(conn: &Connection, clock: Arc<dyn Clock>) -> Result<()> {
     conn.create_scalar_function("confidence", 2, pure, |ctx| {
         Ok(if ctx.get_raw(0).as_str()? == "page" { 1.5 } else { ctx.get::<EntryType>(1)?.clock().2 })
     })?;
-    // For the change from schema version 1.
+    // The next three are for the change from older versions of the schema.
     conn.create_scalar_function("same_key", 2, pure, |ctx| {
         Ok(similar::key(ctx.get_raw(0).as_str()?, ctx.get_raw(1).as_str()?))
+    })?;
+    conn.create_scalar_function("traces", 2, pure, |ctx| {
+        let words = similar::words(ctx.get_raw(1).as_str()?);
+        Ok(Json(similar::traces(ctx.get_raw(0).as_str()?, &words)))
     })?;
     conn.create_scalar_function("sha256", 1, pure, |ctx| Ok(sha256(ctx.get_raw(0).as_str()?)))?;
     Ok(())

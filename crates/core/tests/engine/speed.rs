@@ -112,3 +112,33 @@ fn long_entries_do_not_stop_the_others() {
     println!("save: {:?}", start.elapsed());
     assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
 }
+
+/// The entries of other workspaces, and many entries with the same words, do not make a save slow.
+#[test]
+fn a_save_does_not_depend_on_the_size_of_the_memory() {
+    let mut numbers = Numbers(7);
+    let mut text = |i: usize| {
+        let words: Vec<&str> = (0..20).map(|_| WORDS[numbers.next() % WORDS.len()]).collect();
+        ("note", format!("Entry {i} about the server"), format!("{} {i}", words.join(" ")))
+    };
+    let m = memory();
+    m.open("large");
+    m.fill("large", (0..10_000).map(&mut text));
+    let m = m.reopened_from_version_2(""); // `fill` does not make the traces.
+    let mut save = |workspace: &str| {
+        let s = m.open(workspace);
+        let start = Instant::now();
+        for i in 0..50 {
+            let (kind, title, content) = text(i);
+            m.save(&s, kind, &title, &content);
+        }
+        start.elapsed() / 50
+    };
+    let (large, new) = (save("large"), save("new"));
+    println!("save in 10000 entries: {large:?}, in a new workspace: {new:?}");
+    assert!(large < Duration::from_millis(25) && new < Duration::from_millis(25), "{large:?} {new:?}");
+    let start = Instant::now();
+    m.engine.delete_workspace(&person(), "large").unwrap();
+    println!("delete: {:?}", start.elapsed());
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
+}

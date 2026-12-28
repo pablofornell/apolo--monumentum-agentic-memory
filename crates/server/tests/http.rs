@@ -13,12 +13,15 @@ const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/workspaces"),
     ("POST", "/api/workspaces"),
     ("PATCH", "/api/workspaces/shared"),
+    ("DELETE", "/api/workspaces/nowhere"),
     ("GET", "/api/overview"),
     ("GET", "/api/graph"),
     ("GET", "/api/entries"),
     ("POST", "/api/entries"),
     ("GET", "/api/entries/e_0000000000"),
     ("PATCH", "/api/entries/e_0000000000"),
+    ("DELETE", "/api/entries/e_0000000000"),
+    ("DELETE", "/api/pages/p_0000000000"),
     ("GET", "/api/pages"),
     ("GET", "/api/pages/p_0000000000"),
     ("GET", "/api/pages/p_0000000000/revisions/1"),
@@ -514,4 +517,27 @@ async fn workspaces_and_keys_have_parts() {
         assert_eq!(server.get(&format!("{path}?limit=0")).await["items"], json!([]), "{path}");
         assert_eq!(server.get(&format!("{path}?offset=99")).await["items"], json!([]), "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_person_deletes_for_ever() {
+    let server = Server::start();
+    let key = server.owner.as_str();
+    let delete = async |path: String| server.call("DELETE", &path, Some(key), None).await;
+    server.post("/api/workspaces", json!({ "name": "typo", "purpose": "" })).await;
+    let new = |title: &str| json!({ "workspace": "typo", "type": "fact", "title": title, "content": "Text." });
+    let entry = server.post("/api/entries", new("One")).await["id"].as_str().unwrap().to_string();
+    let create = json!({ "workspace": "typo", "note": "n", "operations": [
+        { "op": "create_page", "address": "a", "type": "guide", "title": "A", "body": "A", "sources": [entry] }] });
+    server.post("/api/changes", create).await;
+    let page = server.get("/api/pages").await["items"][0]["id"].as_str().unwrap().to_string();
+
+    assert_eq!(delete(format!("/api/entries/{entry}")).await, (200, json!({ "ok": true })));
+    assert_eq!(server.get(&format!("/api/pages/{page}")).await["sources"][0]["state"], "deleted");
+    assert_eq!(delete(format!("/api/entries/{entry}")).await.0, 404);
+    assert_eq!(delete(format!("/api/pages/{page}")).await.0, 200);
+    assert_eq!(server.get("/api/changes").await["items"][0]["erased"], true);
+    assert_eq!(delete("/api/workspaces/shared".into()).await.0, 400);
+    assert_eq!(delete("/api/workspaces/typo".into()).await.0, 200);
+    assert_eq!(server.get("/api/workspaces").await["total"], 1);
 }

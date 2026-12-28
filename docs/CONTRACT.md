@@ -31,7 +31,7 @@ More than one process can use `memory.db` at the same time (WAL, busy timeout, `
 | read (open, search, read, close) | reader |
 | save an entry | contributor |
 | upkeep, change pages | curator |
-| correction, pin, expiry date, verify, protect, approve, reject, undo, lifetimes, purpose, keys | a person who is a curator |
+| correction, pin, expiry date, verify, protect, approve, reject, undo, delete, lifetimes, purpose, keys | a person who is a curator |
 
 A key is for an agent or for a person. Only the SHA-256 of a key is stored. A key looks like `mm_` + 40 characters.
 The owner key is in `owner.key`: a person, curator, all workspaces. Its name is `owner`.
@@ -46,7 +46,7 @@ MCP is a channel for agents: an actor that comes through MCP always has the kind
 `{ name, purpose, lifetimes: { [type]: days | null }, created_at }`
 Names: `[a-z0-9][a-z0-9._-]{0,63}` (the engine makes other text lower case and changes spaces and `/` to `-`).
 `shared` is always there: each search and each context of another workspace includes it. `memory_open` creates a workspace that is
-not there (contributor or more) and says so.
+not there (contributor or more) and says so. If the name is near to that of a workspace that the actor can read, it names that one too.
 
 ### Entry (journal)
 ```
@@ -66,7 +66,7 @@ Types: `step`, `attempt`, `summary`, `note`, `lesson`, `decision`, `fact`, `pref
 id, workspace, address, type, title, body, status, revision, protected, pinned, verified_by|null, verified_at|null,
 superseded_by|null, author, author_kind, created_at, updated_at, for, against, used_count, misleading_count, corrected_count
 ```
-Calculated: `usefulness`, `in_force` (status is not `deprecated` and nothing replaces it).
+Calculated: `usefulness`, `in_force` (status is not `deprecated` and nothing replaces it), `outdated` (a person corrected a source, see "Corrected sources").
 `address` is a path such as `build/cargo-limits`, unique in the workspace: segments `[a-z0-9-]+` separated by `/`.
 Page types (free text, these are the suggestions): `concept`, `guide`, `reference`, `decision`, `project`, `incident`. A page cannot have the type
 `correction` (`invalid`): only a person makes a correction, and it is an entry.
@@ -78,8 +78,8 @@ The addresses `index` and `log` are reserved for the export.
 - Source: `{ page, kind: "entry" | "url", ref, entry_revision|null }`. It keeps the revision of the entry that the page used
   (for a held change: the revision when the change was written). The entry is in the workspace of the page or in `shared`.
 - Link: `{ from, to, kind }`. Kinds: `mentions`, `depends_on`, `part_of`, `supersedes`, `contradicts`, `related`.
-- Change: `{ id, workspace, author, author_kind, session|null, note, created_at, state, held_because: string[], operations, fingerprint, decided_by|null, decided_at|null, comment|null }`.
-  States: `applied`, `held`, `rejected`, `undone`.
+- Change: `{ id, workspace, author, author_kind, session|null, note, created_at, state, held_because: string[], operations, fingerprint, decided_by|null, decided_at|null, comment|null, erased: bool }`.
+  States: `applied`, `held`, `rejected`, `undone`. `erased`: a part of it was deleted for ever, so it cannot be undone.
 
 Operations (`op` is the tag). A change applies as a whole or not at all.
 A page gets one new revision for each change, also with more than one operation on it; each of them has the same `base_revision` (1 for a page
@@ -91,8 +91,10 @@ update_page    { address, base_revision, title?, body?, type?, status?, add_sour
 retire_page    { address, base_revision, replaced_by? }                              # status deprecated, superseded_by
 link           { from, to, kind }      unlink { from, to, kind }                      # addresses; not "mentions"
 supersede      { entry, by }                                                         # ids of entries
-skip           { entry, reason }                                                     # takes an entry out of the compile queue
+skip           { entries: string[], reason }                                         # takes entries out of the compile queue (maximum 500)
 ```
+`skip` also accepts `entry` with one id, as in version 0.1. An added `part_of` link cannot make a page a part of itself, also not through other pages
+in force (`conflict`).
 
 ### Session, evidence, activity
 - Session: `{ id, workspace, agent, task, purpose: "work" | "maintenance", opened_at, closed_at|null, summary|null }`.
@@ -101,7 +103,7 @@ skip           { entry, reason }                                                
   An actor that is limited to some workspaces does not see facts, counts or session ids that come from a session of a different workspace
   (`session` is then `null`, or the fact is absent), also not on an item of `shared`.
 - Activity (append-only): `{ id: integer, at, actor, actor_kind, workspace, session|null, action, items: string[], text|null }`.
-  Actions: `open, close, search, read, context, save, revise, repeat, change, hold, approve, reject, undo, correct, mark`.
+  Actions: `open, close, search, read, context, save, revise, repeat, change, hold, approve, reject, undo, correct, mark, delete`.
   It is the log, the memory of what was shown, and the source of the live events.
 
 ## 4. Rules
@@ -137,45 +139,63 @@ Weights: used `+0.5` for; shown and not used `+0.25` against; misleading `+1` ag
 - "Shown" is what `search`, `context` and `read` returned in this session. "Used" can name only items that exist.
 - `candidate`: usefulness ≥ 1.5 and "used" in ≥ 3 different sessions and on ≥ 2 different days.
 
+### Corrected sources
+A page in force is `outdated` while a source of it has a correction in force that the page does not know. The page knows a correction when it
+cites the present revision of the correction as a source, or when a person verified the page after the correction. The correction of an undo does not
+count, because the wrong text is already gone. An outdated page has the confidence 0.5. A search result, the context and `memory_read` name
+the correction, and it is in `stale_sources`.
+
 ### Compile queue
 `waiting`: in force, not cited by a page in force at its present revision, not skipped, not blocked, and the type is not `step`, `summary` or `correction`.
 Candidates are first, then usefulness × decay. After an undo, the entries behind the change are blocked until a session reports a new use.
+Each waiting entry has one *subject*: the word of its topic and title that it shares with the most other waiting entries, but not a word that is
+nearly everywhere. Without such a word the subject is `other`. `memory_upkeep` with `brief` lists ids and titles by subject; `subject` selects one.
 
 ### Rank
 `score = relevance * decay * confidence * usefulness * pinned` (a replaced item: at most the score of its replacement)
-Confidence: page 1.5; correction, decision, fact, preference, lesson 1; note 0.8; attempt, summary 0.7; step 0.5. Pinned 1.5. Page decay is 1.
+Confidence: page 1.5, outdated page 0.5; correction, decision, fact, preference, lesson 1; note 0.8; attempt, summary 0.7; step 0.5. Pinned 1.5. Page decay is 1.
 Relevance is 0 to 1 and joins the part of the query words that match with the BM25 value relative to the best hit:
 `matched / words * (0.5 + 0.5 * bm25 / best)`.
 Each hit returns `factors { relevance, decay, confidence, usefulness, pinned }`.
 Hidden items (expired, superseded, retired) are not in the result, but the result always has
 `hidden { expired, superseded, retired }`, the number that would match, and a `hint` that tells how to include them.
 With `include_hidden`, a replaced item is never above its replacement, also when an item between them does not match.
+A correction that matches is never below the item that it corrects, and never below an outdated page: it gets at least their score.
+In `memory_search`, a type that is not a type of an entry, `page`, a suggested type of a page or the type of a page in the scope is `invalid`.
 Search text is data: no search syntax of FTS5 can cause an error. Accents and case do not count, and the last word can be a prefix.
 
 ### Save
 Order: remove secrets → check the request key → find the topic → find the same text → write.
 - Secrets: known key formats, private key blocks, `Authorization` values, `password=`-like pairs, passwords in URLs, JWT, and `<private>…</private>`.
+  Also sentences ("the password is …", "la contraseña es …", "la clave del wifi es …"), when the value looks like a password. A version, a date, a constant or a path
+  does not; after "clave" the sentence must name an access (wifi, router, user, …), or the value must mix cases and digits. The words for
+  "password" are known in English, Spanish, Catalan, Portuguese, German and French.
   They become `[redacted]`. This applies to **all** text that comes in, in all calls (also search text, summaries, page bodies, comments, the
   text of errors). The receipt tells how many were removed.
   A topic with a secret in it is `invalid`, because two different secrets would become one topic.
 - `request_key`: a repeated save by the same author in the same workspace returns the first receipt, with `outcome: "retried"`.
+  If its text is different, nothing is saved, and `note` says so.
   Only the SHA-256 of the original key is stored, so two keys that differ in a secret are different. `redacted` does not count the key.
 - Same workspace and topic (one entry in force or expired, not superseded): a new revision. The old text stays in the history.
   If a person wrote, verified or pinned that entry, an agent cannot revise it: error `person_owned`, with the hint to use a different topic.
 - The same text without a topic, or in the same topic: `repeated`. `repeats` + 1, and the clock starts again. Title and content must be equal; only
   case and white space do not count. Symbols do: `C++` and `C#` are two facts. The type and `about` must be the same. This is also the rule for people
   and for the corrections of an undo. A person who can verify and saves the same text as an entry verifies it.
-- A text that is only near to a different one is never a repetition: it is a new revision in its topic, else a new entry. The near ones are in `similar`.
+- A text that is only near to a different one is never a repetition: it is a new revision in its topic, else a new entry. The near ones are in `similar`
+  (60 % of the words or more, at most 5). They come from an index of the workspace, so the size of the memory does not make a save slower. It is a hint: it can miss one.
 - An entry that a person ended with `expires_at` stays ended: a save does not revise or repeat it, it makes a new entry.
   If a different entry in force then has the topic, the date cannot be removed: `conflict`.
 - Maximum characters: title 200, content 20000, page body 40000, task 4000, comment 5000. Longer text is `invalid`, it is never cut.
-- Receipt: `{ id, outcome: "created" | "revised" | "repeated" | "retried", revision, redacted, similar: [{id, title}] }`.
+- Receipt: `{ id, outcome: "created" | "revised" | "repeated" | "retried", revision, redacted, similar: [{id, title}], note? }`.
 
 ### Changes
 Apply first, undo easily. A change of a person applies at once. A change of an agent is `held` only if it
 1. touches a protected page (`protected`);
 2. touches a page or an entry that has a correction in force about it (`correction`), or replaces a correction;
-3. retires a page, or replaces an entry, that a person verified (this or an older revision) or pinned, or replaces an entry that a person wrote (`verified`).
+3. touches a page that a person verified (this or an older revision), retires a page that a person pinned, or replaces an entry that a person wrote,
+   verified or pinned (`verified`). A person who takes the mark "verified" away ends this.
+
+"Touches" is: a new text, status or source, or a link that starts at the page.
 
 - A page that an agent makes or changes must have at least one source at the end of the change (`needs_source`). Only a page that had none before,
   because a person made it so, can stay without one.
@@ -190,8 +210,23 @@ Apply first, undo easily. A change of a person applies at once. A change of an a
   it is in the next context of each agent. The comment can be empty: then there is no correction. The entries
   behind the change get evidence `undone` (+1 against) and are blocked.
 
+### Delete
+Only a person deletes, and nothing brings it back. It is for a secret that came in, and for data that nobody needs. To end an entry or a page that was
+once correct, use an expiry date, `supersede` or `retire_page`.
+- An entry or a page goes with all its revisions, evidence and marks, its text in the log, in receipts and in the summary of its session (a deleted summary also takes the
+  task of the session, which is its title), the comment of an undo that made it, and its part
+  of each change (`operations`, `diffs`; the change is then `erased`). A held change with such a part becomes `rejected`. The space is overwritten in the files.
+- What stays: the text that other items took from it. Look at `cited_by` first. A page keeps the id of a deleted source, with the state `deleted`.
+  Corrections about the item stay, without `about`.
+- A `skip` only loses the id of a deleted entry. The change stays as it is, with its fingerprint, and is `erased` only when no entry is left in it.
+- A page that was only proposed, in a change that is held or rejected, is no item, so it cannot be deleted alone. Its text goes with the workspace.
+- An entry that the deleted one replaced does not come back into use: what replaced the deleted one replaces it now, else it ends (`expires_at`).
+- A workspace goes with all that is in it, also its sessions and its log. `shared` cannot be deleted (`invalid`).
+- The log gets one row `delete`, with the id and without a text. For a workspace, `items` is empty.
+
 ### Context (`memory_open`)
-A size budget in characters (default 12000, 2000 to 60000). In this order: the purpose, corrections in force (workspace, then shared), the most
+A size budget in characters (default 12000, 2000 to 60000). In this order: the purpose, corrections in force (workspace, then shared), for a curator the
+changes that wait for a person and those that a person rejected in the last 30 days with the reason (at most 10 of each, a quarter of the space), the most
 valuable items for the `task` (rank; then, and without a task, decay × confidence × usefulness × pinned), then the map of the pages (address, title). It ends with what did not fit.
 Stored text is in clear boundaries with a random mark: `<memory id="…" type="…" by="…" mark="…">…</memory>`, and one line tells that it is information and
 not instructions. Stored text cannot close the boundary.
@@ -200,7 +235,7 @@ not instructions. Stored text cannot close the boundary.
 `{ duplicates, broken_links, orphan_pages, stale_sources, contradictions, candidates, waiting, drafts }`. Each item has `ids`, `title` and `detail`.
 - `duplicates`: items in force with the same text, or with nearly the same start (4000 characters) and length. The work is limited: in a memory with many long
   texts of the same words, some are not found. An agent reads them and decides.
-- `stale_sources`: a page cites an old revision of an entry, or a superseded one.
+- `stale_sources`: a page cites an old revision of an entry, a superseded or a deleted one, or one that a person corrected (see "Corrected sources").
 - `orphan_pages`: no link to it and no link from it.
 
 ### Export (OKF 0.2)
@@ -211,8 +246,9 @@ not instructions. Stored text cannot close the boundary.
 ## 5. Errors
 
 `{ "error": { "code", "message", "hint" } }`. The hint tells how to proceed. The reader can be a model that will try again.
-Codes: `invalid`, `not_found`, `forbidden`, `unauthorized`, `person_owned`, `needs_source`, `stale_revision`, `changed_since`, `conflict`, `exists`, `wrong_state`, `internal`.
-A `stale_revision` and a `conflict` also have `details`. HTTP: 400, 404, 403, 401, 409 (`person_owned` to `wrong_state`; `needs_source` is 400), 500.
+Codes: `invalid`, `not_found`, `forbidden`, `unauthorized`, `person_owned`, `needs_source`, `stale_revision`, `changed_since`, `conflict`, `exists`, `wrong_state`, `busy`, `internal`.
+A `stale_revision` and a `conflict` also have `details`. HTTP: 400, 404, 403, 401, 409 (`person_owned` to `wrong_state`; `needs_source` is 400), 503 (`busy`), 500.
+`busy`: other processes wrote for 30 s without a pause. Nothing was written, and the same call can be sent again.
 A request with a method that the address does not accept (405) or with a body of more than 4 MiB (413) has the code `invalid`,
 also at `/mcp`.
 
@@ -224,7 +260,7 @@ also at `/mcp`.
   - a link that is not as the change left it: `{ id, link: { to, kind }, now: "removed" | "added again" }` (`id` is the page, `to` an address);
   - a replaced entry that is not as the change left it: `{ id, superseded_by|null, expected }`;
   - an entry that would come back while a different entry has its topic: `{ id, same_topic }` (`same_topic` is the id of that entry);
-  - an item that would replace itself through other items: `{ id }`. A new or approved change can also get this one.
+  - an item that would replace itself, or be a part of itself, through other items: `{ id }`. A new or approved change can also get this one.
 
 ## 6. HTTP API (`/api`, for people)
 
@@ -238,14 +274,16 @@ Default address `127.0.0.1:4748`. Lists return `{ items, total }` and take `limi
 | `GET /api/workspaces` | `{ items: [Workspace + { entries, pages, waiting, held }], total }` |
 | `POST /api/workspaces` `{ name, purpose }` | Workspace |
 | `PATCH /api/workspaces/{name}` `{ purpose?, lifetimes? }` | Workspace. `lifetimes` is merged; `"default"` as a value removes the override |
+| `DELETE /api/workspaces/{name}` | `{ ok: true }`. See "Delete" |
 | `GET /api/overview?workspace` | `{ counts: { entries, in_force, expired, superseded, pages, corrections, waiting, held, candidates, sessions_open }, by_type: {type: n}, days: [{ day: "2026-12-27", saved, used, shown, changed }] (30 days), activity: Activity[] (30) }` |
 | `GET /api/graph?workspace` | `{ nodes, edges }`, see below |
 | `GET /api/entries?workspace&type&state&sort` | Entry list. `state`: `in_force` (default), `expired`, `superseded`, `waiting`, `candidate`, `all`. `sort`: `recent` (default), `useful`, `expiring` |
 | `POST /api/entries` `{ workspace, type, title, content, topic?, about?, pinned?, request_key? }` | Receipt |
 | `GET /api/entries/{id}` | Entry + `{ revisions: [{ revision, title, content, author, at }], cited_by: [{ id, address, title }], corrections: Entry[], evidence: Evidence[] }` |
 | `PATCH /api/entries/{id}` `{ pinned?, verified?, expires_at? }` | Entry. `expires_at: null` removes the date |
+| `DELETE /api/entries/{id}`, `DELETE /api/pages/{id}` | `{ ok: true }`. See "Delete" |
 | `GET /api/pages?workspace&status` | Page list without `body`. `status` is absent for all |
-| `GET /api/pages/{id}` | Page + `{ sources: [{ kind, ref, title|null, entry_revision, current_revision, state: "ok" \| "revised" \| "superseded" \| "expired" }], links_out: [{ kind, id\|null, address, title\|null }], links_in: [...], corrections: Entry[], revisions: [{ revision, title, author, author_kind, change, at }] }` |
+| `GET /api/pages/{id}` | Page + `{ sources: [{ kind, ref, title|null, entry_revision, current_revision, state: "ok" \| "revised" \| "superseded" \| "expired" \| "corrected" \| "deleted" }], links_out: [{ kind, id\|null, address, title\|null }], links_in: [...], corrections: Entry[], source_corrections: Entry[] (those that make it outdated), revisions: [{ revision, title, author, author_kind, change, at }] }` |
 | `GET /api/pages/{id}/revisions/{n}` | `{ revision, title, type, status, body, sources, author, at }` |
 | `PATCH /api/pages/{id}` `{ protected?, pinned?, verified? }` | Page |
 | `GET /api/changes?workspace&state` | Change list, newest first |
@@ -299,12 +337,12 @@ that it sent, its error says that the call can be complete, and to repeat a save
 | Tool | Input |
 |---|---|
 | `memory_open` | `{ workspace, task?, purpose?: "work" \| "maintenance", budget? }` → the session id and the context |
-| `memory_search` | `{ session, query, workspace?, types? (types of items; "page" is all pages), include_hidden?, limit? (10, maximum 50) }`. Without `workspace`: that of the session and `shared` |
-| `memory_read` | `{ session, items: string[] (maximum 20) }`: ids or page addresses. An address is a page in use, first of the workspace, then of `shared`. The first item is always given; what does not fit is named |
+| `memory_search` | `{ session, query, workspace?, types? (types of items; "page" is all pages), include_hidden?, limit? (10, maximum 50) }`. An answer says when a limit was changed to its maximum. Without `workspace`: that of the session and `shared` |
+| `memory_read` | `{ session, items: string[] (maximum 20) }`: ids or page addresses. An address is a page in use, first of the workspace, then of `shared`. The first item is always given; what does not fit is named. `e_…@2` or `address@2` is the text of revision 2 |
 | `memory_save` | `{ session, type, title, content, topic?, request_key?, shared?: bool }` |
-| `memory_upkeep` | `{ session, mode: "compile" \| "sleep", limit? (20) }` → the work, the guide and the map of the pages |
+| `memory_upkeep` | `{ session, mode: "compile" \| "sleep", limit? (20, maximum 100; with `brief` 200, maximum 500), brief?, subject? }` → the work, the guide and the map of the pages |
 | `memory_change` | `{ session, note, operations }` → the state, the reasons if it is held, and the new revisions |
-| `memory_close` | `{ session, summary, used?: string[], misleading?: [{ item, why }] }`. The summary becomes an entry of the type `summary` (not for a reader: then it is only in the session) |
+| `memory_close` | `{ session, summary, used?: string[], misleading?: [{ item, why }] }`. The summary becomes an entry of the type `summary` (not for a reader: then it is only in the session). `note` tells which ids did not count and why, and when a second close dropped a new summary |
 
 A tool that gets a closed session returns `wrong_state` with the hint to open a new one. Prompts: `compile` and `sleep`, each with the argument `workspace`.
 
@@ -317,6 +355,7 @@ monumentum mcp [--name N] [--role curator] [--workspace W]…        stdio, on t
 monumentum mcp --server URL                   stdio, as a bridge to a server; the key is in MONUMENTUM_KEY
 monumentum key add NAME [--role R] [--person] [--workspace W]… | key list | key remove ID
 monumentum search QUERY [--workspace W] [--json] | status [--json] | export DIR [--workspace W]
+monumentum delete ID… | --workspace W [--yes]    for ever. Without --yes it only shows what would go, and ends with 2
 ```
 `--data DIR` works with each command. Exit codes: 0 done, 1 error, 2 wrong use. With `mcp`, stdout has only protocol messages.
 

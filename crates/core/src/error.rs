@@ -1,5 +1,6 @@
 //! Errors that tell the reader, often a model, how to proceed.
 
+use rusqlite::ErrorCode;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -19,6 +20,7 @@ pub enum Code {
     Conflict,
     Exists,
     WrongState,
+    Busy,
     Internal,
 }
 
@@ -31,6 +33,7 @@ impl Code {
             Code::Forbidden => 403,
             Code::NotFound => 404,
             Code::Internal => 500,
+            Code::Busy => 503,
             Code::PersonOwned
             | Code::StaleRevision
             | Code::ChangedSince
@@ -100,7 +103,14 @@ fn internal(error: impl std::fmt::Display) -> Error {
 
 impl From<rusqlite::Error> for Error {
     fn from(error: rusqlite::Error) -> Self {
-        internal(error)
+        match error.sqlite_error_code() {
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Self::new(
+                Code::Busy,
+                "Other processes write to the memory without a pause.",
+                "Nothing was written. Send the same call again.",
+            ),
+            _ => internal(error),
+        }
     }
 }
 

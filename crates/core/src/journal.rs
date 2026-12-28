@@ -5,10 +5,10 @@ use crate::error::{Code, Error, Result};
 use crate::feedback::{self, count};
 use crate::model::*;
 use crate::similar::{self, overlap, words};
-use crate::store::{Json, all, first, log, new_id, page_of, run};
+use crate::store::{Json, all, first, log, new_id, page_of, run, sha256};
 use crate::{input, redact, workspace};
 use rusqlite::{Connection, Row};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 pub const MAX_TITLE: usize = 200;
 pub const MAX_CONTENT: usize = 20_000;
@@ -129,33 +129,27 @@ fn known_from_row(row: &Row) -> rusqlite::Result<Known> {
 /// An entry that a person ended with a date stays ended: a new save does not go into it.
 const OPEN_ENTRY: &str = "kind = 'entry' AND superseded_by IS NULL AND coalesce(now_ms() <= expires_at, 1)";
 
-/// The entries of the workspace with the most similar words.
-fn alike(conn: &Connection, workspace: &str, words: &[String]) -> Result<Vec<Known>> {
-    let distinct: BTreeSet<&String> = words.iter().collect();
-    // The rarest words find the same subject without a look at each entry that has "the" in it.
-    let mut query: Vec<String> = all(
-        conn,
-        "SELECT v.term FROM json_each(?) w CROSS JOIN vocabulary v ON v.term = w.value ORDER BY v.doc, v.term LIMIT 8",
-        [Json(&distinct)],
-        |row| row.get(0),
-    )?;
-    // The index has words without accents, so it does not know these by this form.
-    query.extend(distinct.iter().filter(|word| !word.is_ascii()).take(4).map(|word| word.to_string()));
-    let query: Vec<String> = query.iter().map(|word| format!("\"{word}\"")).collect();
-    if query.is_empty() {
-        return Ok(vec![]);
+/// Entries of the workspace that are probably similar. The work has a limit for each trace, so it does not grow with
+/// the memory. The newest entries come first.
+fn alike(conn: &Connection, traces: &[i64]) -> Result<Vec<Known>> {
+    let mut common: BTreeMap<i64, usize> = BTreeMap::new();
+    for trace in traces {
+        let sql = format!(
+            "SELECT item.seq FROM trace t CROSS JOIN item ON item.seq = t.seq WHERE t.hash = ? AND {OPEN_ENTRY}
+             ORDER BY t.seq DESC LIMIT 30"
+        );
+        for seq in all(conn, &sql, [trace], |row| row.get(0))? {
+            *common.entry(seq).or_default() += 1;
+        }
     }
-    all(
-        conn,
-        &format!(
-            "WITH hit AS MATERIALIZED (SELECT rowid AS seq, bm25(fts) AS bm FROM fts WHERE fts MATCH ?1)
-             SELECT item.* FROM hit JOIN item ON item.seq = hit.seq
-             WHERE workspace = ?2 AND {OPEN_ENTRY} ORDER BY hit.bm LIMIT 30"
-        ),
-        (query.join(" OR "), workspace),
-        known_from_row,
-    )
+    let mut best: Vec<(usize, i64)> = common.into_iter().map(|(seq, count)| (count, seq)).collect();
+    best.sort_unstable_by(|a, b| b.cmp(a));
+    let load = |(_, seq)| first(conn, "SELECT * FROM item WHERE seq = ?", [seq], known_from_row);
+    Ok(best.into_iter().take(30).map(load).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect())
 }
+
+/// The part of the words that two entries must have in common to be named as similar.
+const SIMILAR: f64 = 0.6;
 
 pub fn save(conn: &Connection, actor: &Actor, draft: &Draft, redacted: usize) -> Result<SaveReceipt> {
     let place = draft.workspace;
@@ -177,15 +171,19 @@ pub fn save(conn: &Connection, actor: &Actor, draft: &Draft, redacted: usize) ->
         check_about(conn, actor, draft, about)?;
     }
 
+    let sent = sha256(&serde_json::to_string(&(draft.entry_type, &title, &content, &topic, about, draft.pinned))?);
     if let Some(key) = draft.request_key {
         let receipt = first(
             conn,
-            "SELECT receipt FROM receipt WHERE workspace = ? AND author = ? AND request_key = ?",
+            "SELECT receipt, text FROM receipt WHERE workspace = ? AND author = ? AND request_key = ?",
             (place, &actor.name, key),
-            |row| row.get::<_, Json<SaveReceipt>>(0),
+            |row| Ok((row.get::<_, Json<SaveReceipt>>(0)?, row.get::<_, Option<String>>(1)?)),
         )?;
-        if let Some(Json(receipt)) = receipt {
-            return Ok(SaveReceipt { outcome: Outcome::Retried, ..receipt });
+        if let Some((Json(receipt), first_sent)) = receipt {
+            let other = first_sent.is_some_and(|first_sent| first_sent != sent);
+            let note = "This `request_key` was used before for a different text. The new text was NOT saved. \
+                        To save it, send it again with a new `request_key`.";
+            return Ok(SaveReceipt { outcome: Outcome::Retried, note: other.then(|| note.into()), ..receipt });
         }
     }
 
@@ -211,7 +209,8 @@ pub fn save(conn: &Connection, actor: &Actor, draft: &Draft, redacted: usize) ->
         )?,
     };
     let text = words(&format!("{title} {content}"));
-    let alike = alike(conn, place, &text)?;
+    let traces = similar::traces(place, &text);
+    let alike = alike(conn, &traces)?;
 
     let (id, revision, outcome) = match &known {
         Some(known) if same_claim(known) => repeat(conn, actor, known, draft)?,
@@ -277,6 +276,13 @@ pub fn save(conn: &Connection, actor: &Actor, draft: &Draft, redacted: usize) ->
              SELECT id, revision, type, title, body, author, author_kind, updated_at FROM item WHERE id = ?",
             [&id],
         )?;
+        let old = known.as_ref().map(|known| similar::traces(place, &known.words)).unwrap_or_default();
+        for trace in old {
+            run(conn, "DELETE FROM trace WHERE hash = ? AND seq = (SELECT seq FROM item WHERE id = ?)", (trace, &id))?;
+        }
+        for trace in &traces {
+            run(conn, "INSERT OR IGNORE INTO trace(hash, seq) SELECT ?, seq FROM item WHERE id = ?", (trace, &id))?;
+        }
         let is_new = known.is_none_or(|known| known.about.as_deref() != about);
         if let (Some(about), true, false) = (about, is_new, draft.from_undo) {
             count(conn, about, None, FactKind::Corrected)?;
@@ -295,16 +301,16 @@ pub fn save(conn: &Connection, actor: &Actor, draft: &Draft, redacted: usize) ->
         .into_iter()
         .filter(|known| known.id != id)
         .map(|known| (overlap(&known.words, &text), Similar { id: known.id, title: known.title }))
-        .filter(|(overlap, _)| *overlap >= 0.4)
+        .filter(|(overlap, _)| *overlap >= SIMILAR)
         .collect();
     similar.sort_by(|a, b| b.0.total_cmp(&a.0));
     let similar = similar.into_iter().take(5).map(|(_, similar)| similar).collect();
-    let receipt = SaveReceipt { id, outcome, revision, redacted, similar };
+    let receipt = SaveReceipt { id, outcome, revision, redacted, similar, note: None };
     if let Some(key) = draft.request_key {
         run(
             conn,
-            "INSERT INTO receipt(workspace, author, request_key, receipt) VALUES (?, ?, ?, ?)",
-            (place, &actor.name, key, Json(&receipt)),
+            "INSERT INTO receipt(workspace, author, request_key, receipt, text) VALUES (?, ?, ?, ?, ?)",
+            (place, &actor.name, key, Json(&receipt), &sent),
         )?;
     }
     Ok(receipt)

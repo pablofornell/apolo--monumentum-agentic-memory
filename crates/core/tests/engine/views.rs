@@ -99,7 +99,7 @@ fn json_has_the_shapes_of_the_contract() {
     assert_eq!(
         detail,
         "address against author author_kind body corrected_count corrections created_at for id in_force links_in \
-         links_out misleading_count pinned protected revision revisions sources status superseded_by title type \
+         links_out misleading_count outdated pinned protected revision revisions source_corrections sources status superseded_by title type \
          updated_at used_count usefulness verified_at verified_by workspace"
     );
     let list = m.engine.pages(&person(), PageQuery::default()).unwrap();

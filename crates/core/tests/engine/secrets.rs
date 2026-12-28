@@ -25,7 +25,9 @@ fn a_secret_never_reaches_the_files() {
     fails(e.save(&ada, input(topic)), Code::Invalid);
     assert_eq!(receipt.redacted, 3);
     let id = receipt.id;
-    e.search(&ada, input(json!({ "session": s, "query": hide("falcon"), "types": [hide("t")] }))).unwrap();
+    e.search(&ada, input(json!({ "session": s, "query": hide("falcon") }))).unwrap();
+    let types = e.search(&ada, input(json!({ "session": s, "query": "falcon", "types": [hide("t")] })));
+    assert!(!fails(types, Code::Invalid).body().to_string().contains(SECRET));
     let error = e.read(&ada, input(json!({ "session": s, "items": [hide("x")] }))).unwrap_err();
     assert!(!error.body().to_string().contains(SECRET));
     let operations = json!([

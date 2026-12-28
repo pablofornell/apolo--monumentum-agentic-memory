@@ -202,7 +202,12 @@ pub fn close(conn: &Connection, actor: &Actor, wanted: &CloseInput, redacted: us
     if session.closed_at.is_some() {
         let receipt: Json<CloseReceipt> =
             conn.query_row("SELECT receipt FROM session WHERE id = ?", [&session.id], |row| row.get(0))?;
-        return Ok(receipt.0);
+        if session.summary.as_deref() == Some(wanted.summary.trim()) {
+            return Ok(receipt.0); // The same call again.
+        }
+        let note = "This session was already closed, and this is its first receipt. The new summary was NOT saved, and \
+                    nothing was counted. To save it, open a new session.";
+        return Ok(CloseReceipt { note: Some(note.into()), ..receipt.0 });
     }
     let summary = input::text("summary", &wanted.summary, journal::MAX_CONTENT)?;
     let used = wanted.used.as_deref().unwrap_or_default();
@@ -244,9 +249,16 @@ pub fn close(conn: &Connection, actor: &Actor, wanted: &CloseInput, redacted: us
         misleading: 0,
         not_counted: 0,
         redacted,
+        note: None,
     };
+    let mut notes: Vec<String> = Vec::new();
     // An item that helped and also misled is misleading: the warning is worth more.
     let misled_ids: BTreeSet<String> = misled.iter().map(|(f, _)| f.id.clone()).collect();
+    let both: Vec<&str> = used_ids.intersection(&misled_ids).map(String::as_str).collect();
+    if !both.is_empty() {
+        notes.push(format!("In `used` and in `misleading`, so only misleading: {}.", both.join(", ")));
+    }
+    let mut own = Vec::new();
     let facts = [
         (FactKind::Misleading, misled_ids.clone()),
         (FactKind::Used, used_ids.difference(&misled_ids).cloned().collect()),
@@ -278,9 +290,16 @@ pub fn close(conn: &Connection, actor: &Actor, wanted: &CloseInput, redacted: us
                 }
             } else if fact != FactKind::Unused {
                 receipt.not_counted += 1;
+                own.push(id);
             }
         }
     }
+    if session.purpose == Purpose::Maintenance && !own.is_empty() {
+        notes.push("Not counted: nothing counts as use in a session with the purpose `maintenance`.".into());
+    } else if !own.is_empty() {
+        notes.push(format!("Not counted, because this session wrote them itself: {}.", own.join(", ")));
+    }
+    receipt.note = (!notes.is_empty()).then(|| notes.join(" "));
     for (item, why) in misled {
         log_shown(
             conn,

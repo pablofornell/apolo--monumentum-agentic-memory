@@ -133,20 +133,15 @@ fn an_agent_cannot_revise_a_pinned_entry() {
 
 #[test]
 fn a_memory_of_version_1_still_knows_its_repetitions() {
-    let Memory { engine, clock, dir } = memory();
-    let s = engine.open_session(&agent("ada"), input(json!({ "workspace": "app" }))).unwrap().session;
+    let m = memory();
+    let s = m.open("app");
     let save = json!({ "session": s, "type": "note", "title": "T", "content": "Old text.", "request_key": "r1" });
-    let old = engine.save(&agent("ada"), input(save.clone())).unwrap().id;
-    drop(engine);
-    let path = dir.path().join("memory.db");
-    rusqlite::Connection::open(&path)
-        .unwrap()
-        .execute_batch(
-            "DROP INDEX item_same; ALTER TABLE item DROP COLUMN same;
-             UPDATE receipt SET request_key = 'r1'; PRAGMA user_version = 1;",
-        )
-        .unwrap();
-    let engine = monumentum_core::Engine::open(path, clock).unwrap();
+    let old = m.engine.save(&agent("ada"), input(save.clone())).unwrap().id;
+    let m = m.reopened_from_version_2(
+        "DROP INDEX item_same; ALTER TABLE item DROP COLUMN same;
+         UPDATE receipt SET request_key = 'r1'; PRAGMA user_version = 1;",
+    );
+    let engine = &m.engine;
     let retry = engine.save(&agent("ada"), input(save)).unwrap();
     assert_eq!((retry.outcome, &retry.id), (Outcome::Retried, &old));
     let same = json!({ "session": s, "type": "note", "title": "t", "content": "old text." });
@@ -180,6 +175,9 @@ fn a_retry_returns_the_first_receipt() {
     assert_eq!((first.outcome, retry.outcome), (Outcome::Created, Outcome::Retried));
     assert_eq!((&retry.id, retry.revision), (&first.id, 1));
     assert_eq!(m.entry(&first.id).repeats, 0);
+    // The author must know that the new text is not there. The same text again needs no note.
+    assert!(retry.note.unwrap().contains("NOT saved"));
+    assert_eq!(save("ada", &s, "First text.").note, None);
     // The key belongs to one author and one workspace.
     let bob = m.open_as(&agent("bob"), "app");
     assert_eq!(save("bob", &bob, "Text of bob is new.").outcome, Outcome::Created);
@@ -238,4 +236,34 @@ fn a_correction_lives_with_its_item() {
     fails(correct("app", "note", &note), Code::Invalid);
     fails(correct("nowhere", "correction", &note), Code::NotFound);
     correct("app", "correction", &note).unwrap();
+}
+
+#[test]
+fn a_memory_of_version_2_knows_its_similar_entries() {
+    let m = memory();
+    let s = m.open("app");
+    let old = m.save(&s, "note", "Linker", "The build needs the mold linker on the small node.");
+    let page = m.page(&s, "a", "A.", &old);
+    let m = m.reopened_from_version_2("");
+    let new = m.save_topic(&s, "note", "Linker", "The build needs the mold linker on the large node.", None).unwrap();
+    assert_eq!(new.similar[0].id, old);
+    assert!(m.page_now(&page).in_force);
+    m.engine.delete_entry(&person(), &old).unwrap();
+}
+
+#[test]
+fn similar_entries_are_of_the_workspace_and_have_the_present_text() {
+    let m = memory();
+    let (app, other) = (m.open("app"), m.open("other"));
+    let text = "The build needs the mold linker and the sccache wrapper on the small node.";
+    let first = m.save_topic(&app, "note", "Build", text, Some("build")).unwrap().id;
+    assert!(m.save_topic(&other, "fact", "Build", text, None).unwrap().similar.is_empty());
+    let near = |s: &str| m.save_topic(s, "fact", "Build", &format!("{text} Yes."), None).unwrap().similar;
+    assert_eq!(near(&app)[0].id, first);
+    // Texts with some common words are not similar.
+    let far =
+        m.save_topic(&app, "fact", "Tests", "The tests need a browser and the font package on the small node.", None);
+    assert!(far.unwrap().similar.is_empty());
+    m.save_topic(&app, "note", "Lunch", "Pasta on Monday, rice on Friday.", Some("build")).unwrap();
+    assert!(near(&app).iter().all(|similar| similar.id != first), "the old text is not in the index");
 }

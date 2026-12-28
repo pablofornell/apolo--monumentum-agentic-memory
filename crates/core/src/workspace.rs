@@ -46,6 +46,47 @@ pub fn with_shared(name: &str) -> Result<Option<String>> {
     Ok(Some(serde_json::to_string(&[name, SHARED])?))
 }
 
+/// Is one name probably a wrong form of the other one? `my_app` and `my-app`, `monumentun` and `monumentum`,
+/// `monumentum` and `apolo-monumentum`.
+fn near(a: &str, b: &str) -> bool {
+    let plain = |name: &str| name.chars().filter(char::is_ascii_alphanumeric).collect::<Vec<_>>();
+    let (a, b) = (plain(a), plain(b));
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
+    if short == long || (short.len() >= 5 && long.windows(short.len()).any(|part| part == &short[..])) {
+        return true;
+    }
+    let permitted = match short.len() {
+        0..=3 => 0,
+        4..=9 => 1,
+        _ => 2,
+    };
+    // The number of letters to change, add or remove (Levenshtein).
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut corner = std::mem::replace(&mut row[0], i + 1);
+        for (j, y) in b.iter().enumerate() {
+            let changed = corner + usize::from(x != y);
+            corner = row[j + 1];
+            row[j + 1] = changed.min(corner + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()] <= permitted
+}
+
+/// The workspaces that the actor can read with a name near to this one, at most 5.
+pub fn near_names(conn: &Connection, actor: &Actor, name: &str) -> Result<Vec<String>> {
+    let mut names = all(
+        conn,
+        "SELECT name FROM workspace WHERE name NOT IN (?1, 'shared')
+           AND (?2 IS NULL OR name IN (SELECT value FROM json_each(?2))) ORDER BY name",
+        (name, access::scope(actor, None)?),
+        |row| row.get::<_, String>(0),
+    )?;
+    names.retain(|other| near(name, other));
+    names.truncate(5);
+    Ok(names)
+}
+
 pub fn insert(conn: &Connection, name: &str, purpose: &str) -> Result<()> {
     run(conn, "INSERT INTO workspace(name, purpose, created_at) VALUES (?, ?, now_ms())", [name, purpose])?;
     Ok(())

@@ -1,4 +1,5 @@
 use crate::support::*;
+use monumentum_core::Code;
 use monumentum_core::model::*;
 use serde_json::json;
 
@@ -118,6 +119,14 @@ fn filters_and_scope() {
     let text = search(json!({ "types": ["fact"], "workspace": "other", "limit": 1 }));
     assert_eq!(text.matches("<memory id").count(), 1);
     assert!(m.found("falcon").len() == 4);
+    // A limit that is changed, and a wrong type, are not silent.
+    assert!(search(json!({ "limit": 51 })).contains("from 51 to 50") && !text.contains("was changed"));
+    assert!(search(json!({ "types": ["guide", "incident"] })).contains(&page));
+    let ask = |query: &str, kind: &str| {
+        m.engine.search(&agent("ada"), input(json!({ "session": s, "query": query, "types": [kind] })))
+    };
+    fails(ask("falcon", "facts"), Code::Invalid);
+    assert!(fails(ask(&"x".repeat(2_001), "fact"), Code::Invalid).message.contains("2001 characters"));
 }
 
 #[test]
@@ -134,4 +143,64 @@ fn a_chain_of_replacements_keeps_its_order_through_an_item_that_does_not_match()
     let hits = m.find("falcon", true).hits;
     assert_eq!(hits.iter().map(|hit| &hit.id).collect::<Vec<_>>(), [&newest, &oldest]);
     assert!(hits[1].score <= hits[0].score);
+}
+
+#[test]
+fn a_correction_reaches_the_pages_that_cite_the_wrong_entry() {
+    let m = memory();
+    let s = m.open("app");
+    let port = m.save(&s, "fact", "Falcon port", "The falcon port is 9000.");
+    let page = m.page(&s, "falcon", "The falcon port is 9000.", &port);
+    assert_eq!(m.found("falcon port 9000")[0], page);
+    m.clock.advance_days(1);
+    let right = m.correct("app", "The falcon port is 9100.", Some(&port));
+
+    // The correction is first in a search, also when its words match less well.
+    for query in ["falcon port", "falcon port 9000", "page falcon port is 9000"] {
+        let hits = m.find(query, false).hits;
+        assert_eq!((hits[0].id.as_str(), hits.len()), (right.as_str(), 3), "{query}");
+        assert!(hits.iter().find(|hit| hit.id == page).unwrap().factors.confidence == 0.5);
+    }
+    let search = json!({ "session": s, "query": "falcon", "types": ["page"] });
+    let text = m.engine.search(&agent("ada"), input(search)).unwrap();
+    assert!(text.contains("PROBABLY WRONG") && text.contains(&right), "{text}");
+    let text = m.read(&s, &["falcon"]).unwrap();
+    assert!(text.contains("PROBABLY WRONG") || text.contains("9100"), "{text}");
+    assert!(text.contains(&format!("source {port} (corrected)")), "{text}");
+    let detail = || m.engine.page(&person(), &page).unwrap();
+    assert!(detail().page.outdated && detail().source_corrections[0].id == right);
+    let stale = m.engine.health(&person(), None).unwrap().stale_sources;
+    assert_eq!(stale[0].ids, [&*page, &*right]);
+
+    // A new text alone is not enough. The page must cite the correction.
+    let update = |base: i64, sources: serde_json::Value| {
+        let update = json!([{ "op": "update_page", "address": "falcon", "base_revision": base, "body": "9100.",
+                              "add_sources": sources }]);
+        assert_eq!(m.change(&s, update).unwrap().state, ChangeState::Applied);
+    };
+    update(1, json!([]));
+    assert!(detail().page.outdated);
+    update(2, json!([right]));
+    assert!(!detail().page.outdated && detail().source_corrections.is_empty());
+    assert!(m.engine.health(&person(), None).unwrap().stale_sources.is_empty());
+    assert!(m.find("falcon", false).hits.iter().find(|hit| hit.id == page).unwrap().factors.confidence == 1.5);
+    // A new correction makes it outdated again, until a person verifies the page.
+    m.clock.advance_days(1);
+    m.correct("app", "The falcon port is 9200 now.", Some(&port));
+    assert!(detail().page.outdated);
+    m.clock.advance_days(1);
+    m.engine.patch_page(&person(), &page, input(json!({ "verified": true }))).unwrap();
+    assert!(!detail().page.outdated);
+}
+
+#[test]
+fn the_correction_of_an_undo_does_not_make_other_pages_outdated() {
+    let m = memory();
+    let s = m.open("app");
+    let old = m.save(&s, "fact", "Old", "Port 80.");
+    let new = m.save(&s, "fact", "New", "Port 81.");
+    let page = m.page(&s, "port", "Port 80.", &old);
+    let change = m.change(&s, json!([{ "op": "supersede", "entry": old, "by": new }])).unwrap().id;
+    m.engine.undo(&person(), &change, "The old one is right.").unwrap();
+    assert!(!m.page_now(&page).outdated);
 }

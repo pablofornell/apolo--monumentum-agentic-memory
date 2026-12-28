@@ -3,6 +3,7 @@
 mod access;
 mod changes;
 mod context;
+mod erase;
 mod feedback;
 mod journal;
 mod processes;

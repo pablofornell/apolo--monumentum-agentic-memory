@@ -168,12 +168,22 @@ fn protected_corrected_and_verified_pages_are_held() {
     assert_eq!(held(&m, &s, retire(1)).1, ["verified"]);
     let status = json!([{ "op": "update_page", "address": "a", "base_revision": 1, "status": "deprecated" }]);
     assert_eq!(held(&m, &s, status).1, ["verified"], "the same thing with a different operation");
-    // An update is not held. The new text is not verified, but the page is still one that a person marked.
-    m.change(&s, update("a", 1, "Three.")).unwrap();
+    let link = json!([{ "op": "link", "from": "a", "to": "b", "kind": "related" }]);
+    assert_eq!(held(&m, &s, link).1, ["verified"]);
+    let (id, reasons) = held(&m, &s, update("a", 1, "Three."));
+    assert_eq!(reasons, ["verified"]);
+    assert_eq!(m.page_now(&page).body.as_deref(), Some("One."));
+    m.engine.approve(&person(), &id, &fingerprint(&m, &id)).unwrap();
+    // The new text is not verified, but the page is still one that a person checked.
     assert_eq!(m.page_now(&page).verified_by, None);
-    assert_eq!(held(&m, &s, retire(2)).1, ["verified"]);
+    assert_eq!(held(&m, &s, update("a", 2, "Four.")).1, ["verified"]);
     m.engine.patch_page(&person(), &page, input(json!({ "verified": false, "pinned": true }))).unwrap();
     assert_eq!(held(&m, &s, retire(2)).1, ["verified"]);
+    assert_eq!(
+        m.change(&s, json!([{ "op": "link", "from": "a", "to": "b", "kind": "related" }])).unwrap().state,
+        ChangeState::Applied,
+        "a pin holds only the end of the page"
+    );
 
     // A change of a person applies at once.
     m.engine.patch_page(&person(), &page, input(json!({ "protected": true }))).unwrap();
@@ -321,8 +331,9 @@ fn an_undo_brings_back_the_verified_text_with_its_mark() {
     let note = m.save(&s, "note", "Note", "Text.");
     let page = m.page(&s, "a", "One.", &note);
     m.engine.patch_page(&person(), &page, input(json!({ "verified": true }))).unwrap();
-    let change = m.change(&s, update("a", 1, "Two.")).unwrap();
-    m.engine.undo(&person(), &change.id, "").unwrap();
+    let (change, _) = held(&m, &s, update("a", 1, "Two."));
+    m.engine.approve(&person(), &change, &fingerprint(&m, &change)).unwrap();
+    m.engine.undo(&person(), &change, "").unwrap();
     let now = m.page_now(&page);
     assert_eq!((now.body.as_deref(), now.verified_by.as_deref()), (Some("One."), Some("owner")));
 }
@@ -466,4 +477,23 @@ fn an_agent_decides_nothing() {
     let now = m.page_now(&page);
     assert!(now.protected && now.verified_by.is_none() && now.body.as_deref() == Some("One."));
     assert_eq!(m.engine.change_detail(&person(), &held).unwrap().change.state, ChangeState::Held);
+}
+
+#[test]
+fn a_page_is_never_a_part_of_itself() {
+    let m = memory();
+    let s = m.open("app");
+    let note = m.save(&s, "note", "Note", "Text.");
+    for address in ["a", "b", "c"] {
+        m.page(&s, address, "Text.", &note);
+    }
+    let part = |op: &str, from: &str, to: &str| json!({ "op": op, "from": from, "to": to, "kind": "part_of" });
+    m.change(&s, json!([part("link", "a", "b"), part("link", "b", "c")])).unwrap();
+    fails(m.change(&s, json!([part("link", "b", "a")])), Code::Conflict);
+    fails(m.change(&s, json!([part("link", "c", "a")])), Code::Conflict);
+    m.change(&s, json!([{ "op": "link", "from": "c", "to": "a", "kind": "related" }])).unwrap();
+    // The other direction is possible after the first link is gone, and then the undo is not.
+    let turn = m.change(&s, json!([part("unlink", "b", "c")])).unwrap().id;
+    m.change(&s, json!([part("link", "c", "a")])).unwrap();
+    fails(m.engine.undo(&person(), &turn, ""), Code::Conflict);
 }

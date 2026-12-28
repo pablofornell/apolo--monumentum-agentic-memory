@@ -46,6 +46,15 @@ CREATE UNIQUE INDEX item_address ON item(workspace, name) WHERE kind = 'page';
 CREATE INDEX item_topic ON item(workspace, name) WHERE kind = 'entry';
 CREATE INDEX item_same ON item(workspace, same) WHERE kind = 'entry';
 CREATE INDEX item_about ON item(about) WHERE about IS NOT NULL;
+CREATE INDEX item_replaced ON item(superseded_by) WHERE superseded_by IS NOT NULL;
+
+-- Entries with the same `hash` probably say something similar (`similar::traces`). The hash also has the workspace in
+-- it, so a save never looks at the entries of a different one.
+CREATE TABLE trace (
+  hash INTEGER NOT NULL,
+  seq  INTEGER NOT NULL,                       -- of the item
+  PRIMARY KEY (hash, seq)
+) WITHOUT ROWID;
 
 -- Each text that an item had, also the present one.
 CREATE TABLE revision (
@@ -102,7 +111,8 @@ CREATE TABLE change (
   effects      TEXT NOT NULL DEFAULT '{}',     -- what undo must take back
   decided_by   TEXT,
   decided_at   INTEGER,
-  comment      TEXT
+  comment      TEXT,
+  erased       INTEGER NOT NULL DEFAULT 0      -- a part of it was deleted for ever
 );
 
 CREATE TABLE session (
@@ -148,6 +158,7 @@ CREATE TABLE receipt (
   author      TEXT NOT NULL,
   request_key TEXT NOT NULL,                   -- the SHA-256 of the key: the key can have a secret in it
   receipt     TEXT NOT NULL,
+  text        TEXT,                            -- the SHA-256 of what was saved. NULL: not known (version 2)
   PRIMARY KEY (workspace, author, request_key)
 );
 
@@ -167,6 +178,9 @@ CREATE VIRTUAL TABLE fts USING fts5(
 );
 CREATE TRIGGER item_added AFTER INSERT ON item BEGIN
   INSERT INTO fts(rowid, title, name, body) VALUES (new.seq, new.title, new.name, new.body);
+END;
+CREATE TRIGGER item_deleted AFTER DELETE ON item BEGIN
+  INSERT INTO fts(fts, rowid, title, name, body) VALUES ('delete', old.seq, old.title, old.name, old.body);
 END;
 CREATE TRIGGER item_changed AFTER UPDATE OF title, name, body ON item BEGIN
   INSERT INTO fts(fts, rowid, title, name, body) VALUES ('delete', old.seq, old.title, old.name, old.body);

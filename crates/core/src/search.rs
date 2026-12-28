@@ -1,6 +1,6 @@
 //! Finding and ranking. `score = relevance * worth`; the view `memory` calculates `worth`.
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::model::*;
 use crate::store::{Json, all, first};
 use rusqlite::{Connection, Row};
@@ -69,6 +69,28 @@ fn ranked_from_row(row: &Row, words: f64, best: f64) -> rusqlite::Result<Ranked>
     })
 }
 
+/// A wrong type would look like a search without a result.
+pub fn check_types(conn: &Connection, scope: &Option<String>, types: &[String]) -> Result<()> {
+    const PAGES: [&str; 7] = ["page", "concept", "guide", "reference", "decision", "project", "incident"];
+    for name in types.iter().filter(|name| !PAGES.contains(&name.as_str()) && EntryType::parse(name).is_none()) {
+        let used = first(
+            conn,
+            "SELECT 1 FROM item WHERE kind = 'page' AND type = ?1
+               AND (?2 IS NULL OR workspace IN (SELECT value FROM json_each(?2))) LIMIT 1",
+            (name, scope),
+            |_| Ok(()),
+        )?;
+        if used.is_none() {
+            return Err(Error::invalid(
+                format!("Nothing has the type `{}`.", name.split_whitespace().collect::<Vec<_>>().join(" ")),
+                "Use a type of an entry (`step`, `attempt`, `summary`, `note`, `lesson`, `decision`, `fact`, `preference`, \
+                 `correction`), `page` for all pages, or a type of a page such as `guide`.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn search(conn: &Connection, wanted: &Wanted) -> Result<SearchResult> {
     let terms = terms(wanted.text, wanted.prefix);
     if terms.is_empty() {
@@ -122,6 +144,33 @@ pub fn search(conn: &Connection, wanted: &Wanted) -> Result<SearchResult> {
     Ok(SearchResult { hits: hits.into_iter().map(|one| one.hit).collect(), hidden, hint })
 }
 
+/// A correction in force gets at least the score of what it corrects, and of the pages that still say the wrong thing.
+/// So a reader who looks only at the first results sees it.
+fn raise_corrections(conn: &Connection, ranked: &mut [(usize, Ranked)]) -> Result<()> {
+    let is_correction = |one: &Ranked| {
+        one.hit.kind == ItemKind::Entry && one.hit.r#type == "correction" && one.hit.state == ItemState::InForce
+    };
+    let mut scores: HashMap<String, f64> = ranked.iter().map(|(_, r)| (r.hit.id.clone(), r.hit.score)).collect();
+    let mut corrections: Vec<&mut Ranked> =
+        ranked.iter_mut().map(|(_, one)| one).filter(|one| is_correction(one)).collect();
+    // A correction of a correction is newer than it.
+    corrections.sort_by_key(|one| one.seq);
+    for one in corrections {
+        let wrong = all(
+            conn,
+            "SELECT about FROM item WHERE id = ?1 AND about IS NOT NULL
+             UNION SELECT page FROM wrong_source WHERE correction = ?1",
+            [&one.hit.id],
+            |row| row.get::<_, String>(0),
+        )?;
+        for score in wrong.iter().filter_map(|id| scores.get(id)) {
+            one.hit.score = one.hit.score.max(*score);
+        }
+        scores.insert(one.hit.id.clone(), one.hit.score);
+    }
+    Ok(())
+}
+
 /// Best first. A replaced item gets at most the score of its replacement, and comes after it.
 fn in_order(conn: &Connection, ranked: Vec<Ranked>) -> Result<Vec<Ranked>> {
     let scores: HashMap<String, f64> = ranked.iter().map(|r| (r.hit.id.clone(), r.hit.score)).collect();
@@ -141,8 +190,11 @@ fn in_order(conn: &Connection, ranked: Vec<Ranked>) -> Result<Vec<Ranked>> {
             Ok((depth, one))
         })
         .collect::<Result<_>>()?;
+    raise_corrections(conn, &mut keyed)?;
+    let other = |one: &Ranked| one.hit.r#type != "correction";
     keyed.sort_by(|(a_depth, a), (b_depth, b)| {
-        b.hit.score.total_cmp(&a.hit.score).then(a_depth.cmp(b_depth)).then(b.seq.cmp(&a.seq))
+        let score = b.hit.score.total_cmp(&a.hit.score);
+        score.then(a_depth.cmp(b_depth)).then(other(a).cmp(&other(b))).then(b.seq.cmp(&a.seq))
     });
     Ok(keyed.into_iter().map(|(_, one)| one).collect())
 }

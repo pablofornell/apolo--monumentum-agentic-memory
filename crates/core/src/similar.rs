@@ -21,6 +21,28 @@ pub fn overlap(a: &[String], b: &[String]) -> f64 {
     both as f64 / (a.len() + b.len() - both).max(1) as f64
 }
 
+/// How many traces a text has.
+const TRACES: u64 = 8;
+
+/// Numbers that similar texts of a workspace probably have in common (MinHash): for each of eight orders of all words,
+/// the first word of the text. Two texts with 60 % of the words in common share at least one in 99.9 % of all cases.
+/// The numbers are in the database, so the calculation must stay the same.
+pub fn traces(workspace: &str, words: &[String]) -> Vec<i64> {
+    let mix = |mut n: u64| {
+        n = (n ^ (n >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        n = (n ^ (n >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        n ^ (n >> 31)
+    };
+    let hash = |text: &str| {
+        let step = |n: u64, byte: u8| (n ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        mix(text.bytes().fold(0xcbf2_9ce4_8422_2325, step))
+    };
+    let place = hash(workspace);
+    let words: HashSet<u64> = words.iter().map(|word| hash(word)).collect();
+    let first = |order: u64| words.iter().map(|word| mix(word ^ mix(order))).min();
+    (1..=TRACES).filter_map(|order| first(order).map(|word| mix(word ^ place ^ order) as i64)).collect()
+}
+
 /// An item for `groups`. Only items with the same scope are compared.
 pub struct Text {
     pub scope: String,

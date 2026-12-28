@@ -1,12 +1,12 @@
 -- The one definition of time, usefulness and "in force". All readers use it, and nothing here is stored.
 -- `(SELECT now_ms())` is calculated one time for each query, so all rows have the same time.
 -- It is a temporary view, so it always agrees with the functions of the program that reads.
-CREATE TEMP VIEW memory AS
+CREATE TEMP VIEW timed AS
 WITH facts AS (
   SELECT i.*, w.lifetimes,
     ((SELECT now_ms()) - i.fresh_from) / 86400000.0 AS age_days,
     iif(i.kind = 'page', 1.0, decay(i.type, ((SELECT now_ms()) - i.fresh_from) / 86400000.0)) AS decay,
-    confidence(i.kind, i.type) AS confidence,
+    confidence(i.kind, i.type) AS trust,
     iif(i.pinned, 1.5, 1.0) AS pin,
     CASE
       WHEN i.credit >= i.doubt THEN min(2.0, 2 * i.credit / (i.credit + i.doubt))
@@ -55,9 +55,25 @@ named AS (
 SELECT *,
   state = 'in_force' AS in_force,
   kind = 'entry' AND state = 'in_force' AND type NOT IN ('step', 'summary', 'correction')
-    AND skipped IS NULL AND NOT blocked AND NOT compiled AS waiting,
-  decay * confidence * usefulness * pin AS worth
+    AND skipped IS NULL AND NOT blocked AND NOT compiled AS waiting
 FROM named;
 
--- The number of texts that have each word of the search index.
-CREATE VIRTUAL TABLE temp.vocabulary USING fts5vocab('main', 'fts', 'row');
+-- The corrections in force about the sources of a page, that the page does not know: it does not cite the present
+-- correction, and no person verified the page after it. `corrected_count` leaves out the corrections of an undo.
+CREATE TEMP VIEW wrong_source AS
+SELECT s.page, s.ref AS item, c.id AS correction, c.seq
+FROM main.source s JOIN main.item e ON e.id = s.ref JOIN timed c ON c.about = s.ref
+WHERE e.corrected_count > 0 AND c.type = 'correction' AND c.state = 'in_force'
+  AND NOT EXISTS (SELECT 1 FROM main.source own
+                  WHERE own.page = s.page AND own.ref = c.id AND own.entry_revision = c.revision)
+  AND c.updated_at >= coalesce((SELECT p.verified_at FROM main.item p WHERE p.id = s.page), 0);
+
+CREATE TEMP VIEW memory AS
+WITH known AS (
+  SELECT *, coalesce(live, 0) AND EXISTS (SELECT 1 FROM wrong_source w WHERE w.page = timed.id) AS outdated
+  FROM timed
+),
+trusted AS (
+  SELECT *, iif(outdated, 0.5, trust) AS confidence FROM known
+)
+SELECT *, decay * confidence * usefulness * pin AS worth FROM trusted;

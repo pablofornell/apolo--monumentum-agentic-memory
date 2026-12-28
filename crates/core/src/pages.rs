@@ -37,6 +37,7 @@ pub fn from_row(row: &Row) -> rusqlite::Result<Page> {
         corrected_count: row.get("corrected_count")?,
         usefulness: row.get("usefulness")?,
         in_force: row.get("in_force")?,
+        outdated: row.get("outdated")?,
     })
 }
 
@@ -65,7 +66,9 @@ pub fn source_infos(conn: &Connection, page: &str) -> Result<Vec<SourceInfo>> {
     all(
         conn,
         "SELECT s.kind, s.ref, s.entry_revision, m.title, m.revision,
-                CASE WHEN m.superseded THEN 'superseded' WHEN m.expired THEN 'expired'
+                CASE WHEN s.kind = 'entry' AND m.id IS NULL THEN 'deleted'
+                     WHEN EXISTS (SELECT 1 FROM wrong_source w WHERE w.page = s.page AND w.item = s.ref) THEN 'corrected'
+                     WHEN m.superseded THEN 'superseded' WHEN m.expired THEN 'expired'
                      WHEN m.revision <> s.entry_revision THEN 'revised' ELSE 'ok' END AS state
          FROM source s LEFT JOIN memory m ON m.id = s.ref WHERE s.page = ? ORDER BY s.rowid",
         [page],
@@ -80,6 +83,19 @@ pub fn source_infos(conn: &Connection, page: &str) -> Result<Vec<SourceInfo>> {
             })
         },
     )
+}
+
+/// The corrections that make a page outdated, newest first, each with the source that it is about.
+pub fn source_corrections(conn: &Connection, page: &str) -> Result<Vec<(String, Entry)>> {
+    let found =
+        all(conn, "SELECT correction, item FROM wrong_source WHERE page = ? ORDER BY seq DESC", [page], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+    let load = |(id, item): (String, String)| {
+        let entry = first(conn, "SELECT * FROM memory WHERE id = ?", [&id], journal::from_row)?;
+        Ok(entry.map(|entry| (item, entry)))
+    };
+    Ok(found.into_iter().map(load).collect::<Result<Vec<_>>>()?.into_iter().flatten().collect())
 }
 
 pub fn links_out(conn: &Connection, id: &str) -> Result<Vec<LinkInfo>> {
@@ -120,12 +136,16 @@ pub fn detail(conn: &Connection, actor: &Actor, id: &str) -> Result<PageDetail> 
         })
     })?;
     let mut corrections = journal::corrections(conn, id)?;
-    feedback::hide_sessions(conn, actor, corrections.iter_mut().map(|entry| &mut entry.session))?;
+    let mut source_corrections: Vec<Entry> =
+        source_corrections(conn, id)?.into_iter().map(|(_, entry)| entry).collect();
+    let all = corrections.iter_mut().chain(&mut source_corrections);
+    feedback::hide_sessions(conn, actor, all.map(|entry| &mut entry.session))?;
     Ok(PageDetail {
         sources: source_infos(conn, id)?,
         links_out: links_out(conn, id)?,
         links_in: links_in(conn, &page)?,
         corrections,
+        source_corrections,
         revisions,
         page,
     })

@@ -59,6 +59,18 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Delete entries, pages or a workspace for ever, with all their revisions
+    Delete {
+        /// Ids of entries (`e_…`) and pages (`p_…`)
+        #[arg(required_unless_present = "workspace", conflicts_with = "workspace")]
+        ids: Vec<String>,
+        /// The workspace to delete, with all that is in it
+        #[arg(long)]
+        workspace: Option<String>,
+        /// Delete. Without it, only show what would go
+        #[arg(long)]
+        yes: bool,
+    },
     /// Write the pages as Markdown files
     Export {
         dir: PathBuf,
@@ -192,6 +204,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
             if json { say(json!(result)) } else { print_hits(&result) }
         }
         Command::Status { json } => status_command(&memory(&dir)?, &dir, json),
+        Command::Delete { ids, workspace, yes } => delete_command(&memory(&dir)?, &ids, workspace.as_deref(), yes),
         Command::Export { dir: target, workspace } => {
             let report = memory(&dir)?.export(&owner, &target, workspace.as_deref())?;
             say(format!(
@@ -413,6 +426,40 @@ fn print_hits(result: &SearchResult) -> Result<(), Failure> {
         say(hint)?;
     }
     Ok(())
+}
+
+fn delete_command(engine: &Engine, ids: &[String], workspace: Option<&str>, yes: bool) -> Result<(), Failure> {
+    let owner = Actor::owner();
+    // All names are checked before the first one goes.
+    if let Some(name) = workspace {
+        let counts = engine.overview(&owner, Some(name))?.counts;
+        say(format!(
+            "Workspace {name}: {} entries, {} pages, and its sessions and log.",
+            counts.entries, counts.pages
+        ))?;
+    }
+    for id in ids {
+        if id.starts_with("p_") {
+            let page = engine.page(&owner, id)?.page;
+            say(format!("Page {id}  {}  {}  {}", page.workspace, page.address, page.title))?;
+        } else {
+            let detail = engine.entry(&owner, id)?;
+            say(format!("Entry {id}  {}  {}", detail.entry.workspace, detail.entry.title))?;
+            for page in detail.cited_by {
+                say(format!("    The page {} {} cites it, and can still have its text.", page.id, page.address))?;
+            }
+        }
+    }
+    if !yes {
+        return Err(Failure::Usage("nothing was deleted. Add `--yes` to delete this for ever.".into()));
+    }
+    if let Some(name) = workspace {
+        engine.delete_workspace(&owner, name)?;
+    }
+    for id in ids {
+        if id.starts_with("p_") { engine.delete_page(&owner, id)? } else { engine.delete_entry(&owner, id)? }
+    }
+    say("Deleted.")
 }
 
 fn status_command(engine: &Engine, dir: &Path, as_json: bool) -> Result<(), Failure> {

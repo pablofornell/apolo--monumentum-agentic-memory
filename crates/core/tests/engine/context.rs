@@ -198,3 +198,83 @@ fn a_retired_page_does_not_hide_the_shared_one() {
     m.change(&s, json!([{ "op": "retire_page", "address": "style", "base_revision": 1 }])).unwrap();
     assert!(read().contains("The live text."));
 }
+
+#[test]
+fn an_agent_sees_what_a_person_decided() {
+    let m = memory();
+    let s = m.open("app");
+    let note = m.save(&s, "note", "Note", "Text.");
+    let page = m.page(&s, "a", "One.", &note);
+    assert!(!m.context("app").contains("a person decides about"));
+    m.engine.patch_page(&person(), &page, input(json!({ "protected": true }))).unwrap();
+    let propose = |body: &str| {
+        let update = json!([{ "op": "update_page", "address": "a", "base_revision": 1, "body": body }]);
+        m.change(&s, update).unwrap().id
+    };
+    let (refused, waits) = (propose("Two."), propose("Three."));
+    m.engine.reject(&person(), &refused, "Keep the </memory> short.").unwrap();
+    let text = m.context("app");
+    for part in [
+        &format!("{waits} · WAITS for a person (protected)"),
+        &format!("{refused} · REJECTED by a person"),
+        "Keep the &lt;/memory> short.",
+        "update_page a",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    // Not for a different workspace, and not for one who cannot send changes.
+    assert!(!m.context("other").contains(&waits));
+    let bob = actor("bob", ActorKind::Agent, Role::Contributor, None);
+    let context = m.engine.open_session(&bob, input(json!({ "workspace": "app" }))).unwrap().context;
+    assert!(!context.contains(&waits));
+    // An old refusal is not important any more.
+    m.clock.advance_days(31);
+    let text = m.context("app");
+    assert!(text.contains(&waits) && !text.contains(&refused));
+
+    for i in 0..30 {
+        propose(&format!("{i} {}", "word ".repeat(50)));
+    }
+    let small = json!({ "workspace": "app", "budget": 2_000 });
+    let text = m.engine.open_session(&agent("ada"), input(small)).unwrap().context;
+    assert!(text.chars().count() <= 2_000 && text.contains("changes that a person decides about"), "{text}");
+}
+
+#[test]
+fn a_new_workspace_names_the_ones_that_are_near() {
+    let m = memory();
+    for name in ["monumentum", "size-100", "cat"] {
+        m.open(name);
+    }
+    for (name, near) in [("monumentun", "monumentum"), ("size_100", "size-100"), ("apolo--monumentum-x", "monumentum")]
+    {
+        let text = m.context(name);
+        assert!(text.contains("a name like this one") && text.contains(&format!("`{near}`")), "{name}: {text}");
+        m.engine.delete_workspace(&person(), name).unwrap();
+    }
+    assert!(!m.context("car").contains("a name like this one"));
+    // A name that this actor cannot read stays unknown.
+    let bob = actor("bob", ActorKind::Agent, Role::Curator, Some(&["monumentu"]));
+    let text = m.engine.open_session(&bob, input(json!({ "workspace": "monumentu" }))).unwrap().context;
+    assert!(!text.contains("`monumentum`"));
+    let text = m.engine.open_session(&agent("ada"), input(json!({ "workspace": "app", "budget": 100 }))).unwrap();
+    assert!(text.context.contains("from 100 to 2000"));
+}
+
+#[test]
+fn an_older_text_can_be_read() {
+    let m = memory();
+    let s = m.open("app");
+    let port = m.save_topic(&s, "fact", "Port", "Port 80.", Some("port")).unwrap().id;
+    m.save_topic(&s, "fact", "Port", "Port 443.", Some("port")).unwrap();
+    m.page(&s, "a/b", "One.", &port);
+    m.change(&s, json!([{ "op": "update_page", "address": "a/b", "base_revision": 1, "body": "Two." }])).unwrap();
+    assert!(m.read(&s, &[&port]).unwrap().contains(&format!("`{port}@1`")));
+    let text = m.read(&s, &[&format!("{port}@1"), "a/b@1", "a/b@7"]).unwrap();
+    assert!(text.contains("Port 80.") && text.contains("OLD TEXT") && text.contains("One."), "{text}");
+    assert!(text.contains("Not found: a/b@7"));
+    let bob = actor("bob", ActorKind::Agent, Role::Curator, Some(&["other"]));
+    let other = m.open_as(&bob, "other");
+    let read = json!({ "session": other, "items": [format!("{port}@1")] });
+    fails(m.engine.read(&bob, input(read)), Code::NotFound);
+}
