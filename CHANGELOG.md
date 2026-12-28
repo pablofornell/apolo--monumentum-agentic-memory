@@ -2,6 +2,28 @@
 
 The text below a version goes into its release on GitHub. New changes go on top, below `## <version> - <date>`.
 
+## 0.2.0 - 2026-12-28
+
+The faults that a full test of 0.1.0 found. The memory file is changed to the new version at the first start. 0.1.0 cannot open
+it after that, so make a copy first if you want to go back. Close all programs of 0.1.0 before the first start, also the
+`monumentum mcp` of your agents: an old program that stays open can show errors and miss data.
+
+- **A verified page is safe.** A change by an agent to a page that a person verified now waits for a person.
+- **A correction reaches the pages.** A page that cites a corrected entry is outdated: a lower score, a warning with the correction
+  when an agent reads it, and a finding in Health. In a search, the correction comes before what it corrects.
+- **Agents see the decisions.** `memory_open` shows the changes that wait and those that a person rejected, with the comment.
+- **Delete.** A person can delete an entry, a page or a workspace for ever, in the app, with the API or with `monumentum delete`.
+  The text also goes from the old revisions and the changes.
+- **A mistyped workspace is visible.** `memory_open` names the workspaces with a name like the new one.
+- **Passwords in sentences** are removed, in English, Spanish and some other languages: "la contraseña es …".
+- **Saves are faster:** about 2 ms, not 33 ms, in a workspace of 6000 entries. The search for similar entries stays in its workspace.
+- **Many writers at the same time** wait in a fair way. If the memory stays locked, the error is `busy`, with a hint to try again.
+- **A long compile queue** has subjects: `brief` gives ids and titles by subject, `subject` gives one of them, and one `skip`
+  takes many entries.
+- **Nothing is silent:** a `request_key` or a `memory_close` that is used again with a different text, evidence that does not
+  count, and a `limit` or `budget` that is too large all give a note. An unknown type in a search is an error.
+- **Also:** `memory_read` reads an old text with `id@revision`, `part_of` links cannot make a circle, and `similar` warns less.
+
 ## 0.1.0 - 2026-12-28
 
 The first version: a shared, curated memory for AI agents, in the LLM Wiki format.

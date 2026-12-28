@@ -2296,7 +2296,7 @@ dependencies = [
 
 [[package]]
 name = "monumentum-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.3.4",
  "regex",
@@ -2310,7 +2310,7 @@ dependencies = [
 
 [[package]]
 name = "monumentum-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gtk",
  "monumentum-server",
@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "monumentum-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "clap",

@@ -97,7 +97,7 @@ An agent uses these seven tools. The tools that a key can use depend on its role
 | `memory_search` | Search entries and pages. Each result shows its reasons. | `session`, `query`, `workspace`, `types`, `limit` |
 | `memory_read` | Read entries or pages by id or page address. Up to 20 items. | `session`, `items` |
 | `memory_save` | Save an entry of a type such as `decision`, `fact`, `lesson` or `note`. | `session`, `type`, `title`, `content`, `topic` |
-| `memory_upkeep` | Get the work for `compile` or `sleep`, with the guide and the map of the pages. | `session`, `mode`, `limit` |
+| `memory_upkeep` | Get the work for `compile` or `sleep`, with the guide and the map of the pages. | `session`, `mode`, `brief`, `subject`, `limit` |
 | `memory_change` | Change pages in one change. It applies as a whole or not at all. | `session`, `note`, `operations` |
 | `memory_close` | End the session with a summary. Say what was used and what misled. | `session`, `summary`, `used`, `misleading` |
 
@@ -120,7 +120,9 @@ Usefulness counts the evidence for and against an entry. A session that uses an 
 
 An entry is a candidate when its usefulness is at least 1.5, it was used in at least 3 sessions, and those sessions were on at least 2 different days.
 
-An agent change applies at once and can be undone. It is held for a person when it touches a protected page, touches a page or entry that has a correction in force, or retires or replaces an entry that a person verified or pinned. A page that an agent writes must have at least one source.
+An agent change applies at once and can be undone. It is held for a person when it touches a protected page, touches a page or entry that has a correction in force, touches a page that a person verified, or retires or replaces what a person verified or pinned. The next `memory_open` of an agent shows what waits and what a person rejected, with the comment.
+
+When an entry is corrected, each page that cites it is outdated: its score is halved, and an agent that reads it gets a warning with the correction. The page is good again when it cites the correction, or when a person verifies it. A page that an agent writes must have at least one source.
 
 ## What a person does
 
@@ -130,6 +132,7 @@ A person reviews, corrects, undoes and protects. These actions need a person key
 - **Correct.** A person writes a correction about an entry or a page. The agents see it in their next context.
 - **Undo.** A person undoes a change. The memory returns to the state before it. An optional comment becomes a correction.
 - **Protect.** A person protects a page. Each later change of an agent to that page is held.
+- **Delete.** A person deletes an entry, a page or a workspace for ever. The text also goes from the old revisions and from the changes. There is no undo.
 
 A person can also pin an entry, verify it, or set its expiry date.
 
@@ -149,8 +152,10 @@ These are the commands of `monumentum`. `monumentum-server` has the same command
     monumentum search QUERY [--workspace W] [--json]
     monumentum status [--json]
     monumentum export DIR [--workspace W]
+    monumentum delete ID... [--yes]                  # entries and pages, for ever
+    monumentum delete --workspace W [--yes]
 
-`ROLE` is `reader`, `contributor` or `curator`. The default for `mcp` and `key add` is `curator`. The exit codes are 0 for done, 1 for an error and 2 for a wrong use.
+`ROLE` is `reader`, `contributor` or `curator`. The default for `mcp` and `key add` is `curator`. `delete` without `--yes` only shows what would go. The exit codes are 0 for done, 1 for an error and 2 for a wrong use.
 
 ## Security and limits
 
@@ -162,7 +167,7 @@ a `#`, a user name or a password.
 - **Agents and the owner key.** An agent with shell access as the same user can read `owner.key`, and then it has full access.
 Give such an agent a key with a role, not the owner key.
 - **Redaction.** Redaction finds only known formats: keys, private key blocks, `Authorization` values, `password=` pairs,
-passwords in URLs, JWTs and `<private>` tags. It is not a full secret scanner.
+sentences such as "the password is …" or "la contraseña es …", passwords in URLs, JWTs and `<private>` tags. It is not a full secret scanner.
 - **Truth.** The system does not know what is true. It knows who wrote an entry, when it was used, and when it was corrected.
 
 ## Development
@@ -175,7 +180,7 @@ The folders are `crates/core` (the engine), `crates/server` (HTTP, MCP and the c
 
 The browser tests need the interface and the server first. The `e2e` job in `.github/workflows/ci.yml` shows the steps. `docs/CONTRACT.md` is the exact behaviour. If the code and the contract differ, one of them has a defect. `docs/PLAN.md` has the goal and the decisions, `docs/DESIGN.md` the interface, and `docs/NODE.md` where the heavy builds run.
 
-**Release.** Change `version` in `Cargo.toml`, write the changes in `CHANGELOG.md`, commit, then push a tag such as `v0.2.0`. `.github/workflows/release.yml` runs all the checks, builds the packages and publishes them. If you start it by hand, it only builds: the packages are in the run.
+**Release.** Change `version` in `Cargo.toml`, write the changes in `CHANGELOG.md`, commit, then push a tag such as `v0.3.0`. `.github/workflows/release.yml` runs all the checks, builds the packages and publishes them. If you start it by hand, it only builds: the packages are in the run.
 
 ## License
 
