@@ -3,6 +3,7 @@ import { ApiError } from "../api/client";
 import type { Change, Entry, Operation, PageRow, Receipt } from "../api/types";
 import { toast } from "../ui/Toasts";
 import { differencesOf } from "../lib/details";
+import { receiptText } from "../lib/text";
 import { api, can, open, openLocal, refresh } from "./app";
 
 export const failed = (e: unknown) => {
@@ -45,14 +46,19 @@ export async function patchPage(p: Pick<PageRow, "id">, patch: PagePatch, said: 
 export const togglePin = (x: { id: string; pinned: boolean }) =>
   (x.id.startsWith("p_") ? patchPage : patchEntry)(x, { pinned: !x.pinned }, x.pinned ? "No longer pinned." : x.id.startsWith("p_") ? "Pinned. It comes earlier in a search, and an agent cannot retire it without you." : "Pinned. It stays, it comes earlier in a search, and an agent cannot revise it.", { pinned: x.pinned });
 export const toggleVerified = (x: { id: string; verified_by: string | null }) =>
-  (x.id.startsWith("p_") ? patchPage : patchEntry)(x, { verified: !x.verified_by }, x.verified_by ? "No longer verified." : x.id.startsWith("p_") ? "Verified. An agent cannot retire it without you." : "Verified. An agent cannot revise or replace it without you.", { verified: !!x.verified_by });
+  (x.id.startsWith("p_") ? patchPage : patchEntry)(x, { verified: !x.verified_by }, x.verified_by ? "No longer verified." : x.id.startsWith("p_") ? "Verified. Changes of agents to it wait for you." : "Verified. An agent cannot revise or replace it without you.", { verified: !!x.verified_by });
+/** Ends the notice about a corrected source: the person read the page after the correction. An older mark has no way back. */
+export async function verifyAgain(p: Pick<PageRow, "id" | "verified_by">) {
+  const said = "Verified. The notice is gone, and changes of agents to the page wait for you.";
+  if (!p.verified_by) return patchPage(p, { verified: true }, said, { verified: false });
+  if (await write(() => api().patchPage(p.id, { verified: true }))) toast(said);
+}
 export const toggleProtected = (p: PageRow) =>
   patchPage(p, { protected: !p.protected }, p.protected ? "No longer protected." : "Protected. Changes of agents wait for you.", { protected: p.protected });
 
 /** Tells what the server did with the text: it can join it to an old entry, or remove a secret. */
 export function tellReceipt(r: Receipt) {
-  const what = { created: "Saved.", revised: "Saved as a new revision of the same topic.", repeated: can("curate") ? "The same text was there. It is verified now, and its clock starts again." : "The same text was there. Its clock starts again.", retried: "It was saved before." }[r.outcome];
-  toast(r.redacted ? `${what} ${r.redacted === 1 ? "1 secret was" : `${r.redacted} secrets were`} removed.` : what, { action: { label: "Show", run: () => open(r.id) } });
+  toast(receiptText(r, can("curate")), { action: { label: "Show", run: () => open(r.id) } });
 }
 
 /** A change of a person applies at once. The error goes to the caller, because an editor must keep its text. */

@@ -89,6 +89,7 @@ export function createClient(at: Endpoint, fetcher: Fetch = (u, i) => fetch(u, i
     createWorkspace: (name: string, purpose: string) => call<T.Workspace>("POST", "/workspaces", { name, purpose }),
     patchWorkspace: (name: string, patch: { purpose?: string; lifetimes?: Record<string, number | null | "default"> }) =>
       call<T.Workspace>("PATCH", `/workspaces/${id(name)}`, patch),
+    deleteWorkspace: (name: string) => call<{ ok: true }>("DELETE", `/workspaces/${id(name)}`),
     overview: (workspace?: string) => get<T.Overview>("/overview", { workspace }),
     graph: (workspace?: string) => get<T.Graph>("/graph", { workspace }),
     entries: (p: { workspace?: string; type?: string; state?: T.EntryState; sort?: T.EntrySort; limit?: number; offset?: number }) =>
@@ -97,10 +98,12 @@ export function createClient(at: Endpoint, fetcher: Fetch = (u, i) => fetch(u, i
     saveEntry: (e: { workspace: string; type: T.EntryType; title: string; content: string; topic?: string; about?: string; pinned?: boolean; request_key?: string }) =>
       call<T.Receipt>("POST", "/entries", e),
     patchEntry: (e: string, patch: { pinned?: boolean; verified?: boolean; expires_at?: number | null }) => call<T.Entry>("PATCH", `/entries/${id(e)}`, patch),
+    deleteEntry: (e: string) => call<{ ok: true }>("DELETE", `/entries/${id(e)}`),
     pages: (p: { workspace?: string; status?: T.PageStatus }) => whole<T.PageRow>("/pages", p),
     page: (p: string) => get<T.PageDetail>(`/pages/${id(p)}`),
     pageRevision: (p: string, n: number) => get<T.PageRevision>(`/pages/${id(p)}/revisions/${n}`),
     patchPage: (p: string, patch: { protected?: boolean; pinned?: boolean; verified?: boolean }) => call<T.PageRow>("PATCH", `/pages/${id(p)}`, patch),
+    deletePage: (p: string) => call<{ ok: true }>("DELETE", `/pages/${id(p)}`),
     changes: (p: { workspace?: string; state?: T.ChangeState; limit?: number; offset?: number }) => get<T.List<T.Change>>("/changes", p),
     change: (c: string) => get<T.ChangeDetail>(`/changes/${id(c)}`),
     createChange: (workspace: string, note: string, operations: T.Operation[]) => call<T.Change>("POST", "/changes", { workspace, note, operations }),

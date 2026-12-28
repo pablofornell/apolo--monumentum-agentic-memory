@@ -18,6 +18,7 @@ const VIEWS = [
   ["empty-graph", "#/graph", null, "empty"],
   ["error", "#/home", null, "error"],
   ["error-journal", "#/journal", null, "error"],
+  ["busy", "#/journal", null, "busy"],
   ["connect", "#/home", null, "denied"],
   ["offline", "#/home", null, "offline"],
   ["graph", "#/graph"],
@@ -34,6 +35,20 @@ const VIEWS = [
   ["page", "#/knowledge", (p) => text(p, ".tree-row", "Size of the connection")],
   ["page-limits", "#/knowledge", (p) => text(p, ".tree-row", "Rate limits")],
   ["page-revision", "#/knowledge", async (p) => { await text(p, ".tree-row", "Size of the connection"); await p.locator(".revisions button").first().click(); }],
+  ["outdated", "#/knowledge", (p) => text(p, ".tree-row", "When backups run")],
+  ["outdated-edit", "#/knowledge", async (p) => { await text(p, ".tree-row", "outdated"); await p.getByRole("button", { name: "Edit with the correction" }).click(); await p.locator(".cm-content").waitFor(); }],
+  ["source-deleted", "#/knowledge", (p) => p.evaluate(() => void (location.hash = `#/knowledge/${mock.db.pages.find((x) => x.address === "secrets/rotation").id}`))],
+  ["delete-menu", "#/journal", async (p) => { await p.locator(".entry-row").first().click(); await p.getByRole("button", { name: "More actions" }).click(); await p.keyboard.press("End"); }],
+  ["delete-entry", "#/journal?type=fact", async (p) => { await openTitle(p, "The NAS runs its own jobs at 03:00"); await remove(p); }],
+  ["delete-entry-free", "#/journal?type=note", async (p) => { await p.locator(".entry-row").first().click(); await remove(p); }],
+  ["delete-page", "#/knowledge", async (p) => { await text(p, ".tree-row", "Size of the connection"); await remove(p); }],
+  ["delete-workspace", "#/settings/atlas-api", async (p) => { await p.getByRole("button", { name: "Delete the workspace" }).click(); await p.locator("dialog input").fill("atlas-ap"); }],
+  ["delete-workspace-ready", "#/settings/atlas-api", async (p) => { await p.getByRole("button", { name: "Delete the workspace" }).click(); await p.locator("dialog input").fill("atlas-api"); }],
+  ["settings-delete", "#/settings/atlas-api", (p) => p.getByRole("button", { name: "Delete the workspace" }).scrollIntoViewIfNeeded()],
+  ["deleted", "#/journal", async (p) => { await p.locator(".entry-row").first().click(); await remove(p); await p.locator("dialog .danger").click(); await p.locator(".toast").waitFor(); }],
+  ["erased", "#/review?state=all", (p) => text(p, ".entry-row", "Write down how to reach")],
+  ["skipped", "#/review?state=all", (p) => text(p, ".entry-row", "Take three finished steps")],
+  ["search-outdated", "#/search?q=backup"],
   ["edit", "#/knowledge", async (p) => { await text(p, ".tree-row", "Size of the connection"); await p.getByRole("button", { name: "Edit" }).click(); await p.locator(".cm-content").waitFor(); }],
   ["edit-links", "#/knowledge", async (p) => { await text(p, ".tree-row", "Short transactions"); await p.getByRole("button", { name: "Edit" }).click(); await p.locator(".cm-content").click(); await p.keyboard.press("Control+End"); await p.keyboard.type("\nSee [[mig", { delay: 30 }); await p.waitForTimeout(400); }],
   ["new-page", "#/knowledge/new?address=billing/invoice-rounding"],
@@ -56,6 +71,12 @@ const VIEWS = [
   ["settings", "#/settings"],
   ["help", "#/home", (p) => p.keyboard.press("?")],
 ];
+async function remove(p) {
+  await p.getByRole("button", { name: "More actions" }).click();
+  await p.locator(".menu-item", { hasText: "Delete for ever" }).click();
+}
+/** The mock of `mock` in the page has the ids. */
+const openTitle = (p, title) => p.evaluate((t) => void (location.hash = `#/journal/${mock.db.entries.find((e) => e.title === t).id}`), title).then(() => p.waitForTimeout(300));
 async function pick(p, name) {
   await p.locator(".rail-workspace").click();
   await p.locator(".menu-item", { hasText: name }).click();

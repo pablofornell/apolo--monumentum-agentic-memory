@@ -17,6 +17,19 @@ describe("errors of the API", () => {
     expect(toError(403, "null").code).toBe("forbidden");
     expect(toError(500, '{"error":"text"}').code).toBe("bad_answer");
   });
+  it("knows a server that is busy from a proxy without a server", async () => {
+    const body = JSON.stringify({ error: { code: "busy", message: "Others write.", hint: "Send it again." } });
+    await expect(answer(503, body).deleteEntry("e_1")).rejects.toMatchObject({ code: "busy", hint: "Send it again.", status: 503 });
+    expect(toError(503, "<html>")).toMatchObject({ code: "bad_answer", status: 503 });
+  });
+  it("deletes at the address of the item", async () => {
+    const seen: string[] = [];
+    const c = createClient(at, async (url, init) => (seen.push(`${init?.method} ${url} ${init?.body}`), new Response('{"ok":true}')));
+    expect(await c.deleteEntry("e_1")).toEqual({ ok: true });
+    await c.deletePage("p_1");
+    await c.deleteWorkspace("a.b");
+    expect(seen).toEqual(["DELETE http://x/api/entries/e_1 undefined", "DELETE http://x/api/pages/p_1 undefined", "DELETE http://x/api/workspaces/a.b undefined"]);
+  });
   it("tells a server that is off from a wrong address", async () => {
     await expect(createClient(at, () => Promise.reject(new TypeError("fetch failed"))).status()).rejects.toMatchObject({ code: "offline" });
     await expect(answer(200, "<!doctype html>").status()).rejects.toBeInstanceOf(ApiError);

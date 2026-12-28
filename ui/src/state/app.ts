@@ -5,6 +5,7 @@ import { follow, type LinkState } from "../api/events";
 import type { Activity, GraphEdge, GraphNode, Status, Workspace } from "../api/types";
 import { desktopConnection, isDesktop } from "../desktop";
 import { formatRoute, keyInHash, parseRoute, type Route, type View } from "../lib/route";
+import { toast } from "../ui/Toasts";
 import { readJson, setSettings, settings, writeJson } from "./settings";
 
 // ---- time
@@ -294,11 +295,34 @@ export function onActivity(run: (a: Activity) => void) {
   listeners.add(run);
   return () => void listeners.delete(run);
 }
+/** An item was deleted: its text must not stay in what is kept here. */
+export function forgetItem(id: string) {
+  remembered.clear();
+  setFeed((l) => l.map((a) => (a.items.includes(id) ? { ...a, text: null } : a)));
+}
+/** A workspace was deleted: no view asks for it again. `true`: it was the one in view, and now all are. */
+export function forgetWorkspace(name: string): boolean {
+  const inView = settings.workspace === name;
+  batch(() => {
+    remembered.clear();
+    setWorkspaces((l) => l.filter((w) => w.name !== name));
+    setFeed((l) => l.filter((a) => a.workspace !== name));
+    if (inView) setSettings("workspace", null);
+  });
+  return inView;
+}
+const tellGone = (name: string) => toast(`The workspace ${name} was deleted. You see all workspaces now.`);
+
 const READS = new Set(["search", "read", "context"]);
 let timer = 0;
 let last = 0;
 function receive(a: Activity) {
   setNow(Date.now());
+  if (a.action === "delete") {
+    a.items.forEach(forgetItem);
+    // The person who does it reads it from the dialog.
+    if (!a.items.length && forgetWorkspace(a.workspace) && a.actor !== status()?.actor.name) tellGone(a.workspace);
+  }
   setFeed((l) => [a, ...l.filter((x) => x.id !== a.id)].slice(0, 200));
   for (const run of listeners) run(a);
   if (READS.has(a.action)) return;
@@ -317,6 +341,10 @@ export function refresh() {
   void c?.workspaces().then((w) => {
     if (c !== client() || mine < workspacesRead) return;
     workspacesRead = mine;
+    // Deleted while the connection was lost. A workspace that is new here can be missing in an old answer, so it must have been in the list.
+    const chosen = settings.workspace;
+    const gone = chosen && workspaces().some((x) => x.name === chosen) && !w.items.some((x) => x.name === chosen);
     setWorkspaces(w.items);
+    if (gone && forgetWorkspace(chosen)) tellGone(chosen);
   }, () => {});
 }

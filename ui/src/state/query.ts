@@ -46,7 +46,12 @@ export function useQuery<T extends object>(key: () => string | null, load: () =>
       setStore("v", reconcile(v as never, { key: "id" }));
       setError(null);
     } catch (e) {
-      if (mine === turn) setError(e instanceof ApiError ? e : new ApiError("internal", String(e)));
+      if (mine === turn) {
+        const x = e instanceof ApiError ? e : new ApiError("internal", String(e));
+        // Old data stays when a read fails, but not data that somebody deleted.
+        if (x.code === "not_found") (setStore("v", undefined), name && remembered.delete(name));
+        setError(x);
+      }
     }
     if (mine === turn) setLoading(false);
   }

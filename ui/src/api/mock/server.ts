@@ -1,12 +1,12 @@
 // A small server in the page: it answers the requests of the client with the data of `data.ts`.
 // It follows the contract, so the interface runs the same code as with the real server.
 import type { Fetch } from "../client";
-import type { Activity, EntryState, Finding, GraphNode, Health, Hit, Key, Operation, PageLink, Side } from "../types";
+import type { Activity, EntryState, Finding, GraphNode, Health, Hit, Key, Operation, PageLink, Receipt, Side } from "../types";
 import { fold } from "../../lib/fuzzy";
 import { wikiLinks } from "../../lib/links";
 import { excerpt } from "../../lib/markdown-text";
 import { DAY, toDateInput } from "../../lib/time";
-import { cites, type Db, emptyDb, graphEdges, makeDb, makeEntry, makeLargeDb, newId, random, readEntry, type StoredEntry, type StoredPage, usefulness } from "./data";
+import { cites, type Db, emptyDb, graphEdges, makeDb, makeEntry, makeLargeDb, newId, random, readEntry, sourceCorrections, type StoredEntry, type StoredPage, usefulness } from "./data";
 
 class Refuse extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly hint: string, readonly details: unknown = null) {
@@ -22,6 +22,8 @@ interface Control {
   delay?(path: string): number;
   /** The stream of events fails this many times. */
   failEvents?: number;
+  /** So many of the next answers are `busy`. */
+  busy?: number;
 }
 export function mockFetch(mode: string): Fetch {
   const start = Date.now();
@@ -29,6 +31,8 @@ export function mockFetch(mode: string): Fetch {
   const r = random(start % 100_000);
   const listeners = new Set<(a: Activity) => void>();
   let secretOf = "";
+  /** request key → the text and the receipt of the first save. */
+  const receipts = new Map<string, { text: string; receipt: Receipt }>();
 
   const act = (a: Partial<Activity> & Pick<Activity, "workspace" | "action">) => {
     const full: Activity = { id: (db.activity.at(-1)?.id ?? 0) + 1, at: Date.now(), actor: "ana", actor_kind: "person", session: null, items: [], text: null, ...a };
@@ -38,6 +42,7 @@ export function mockFetch(mode: string): Fetch {
   // The checks can change the data behind the interface, tell it or not, and make the answers slow or late: `mock` in the page.
   const control = ((globalThis as { mock?: Partial<Control> }).mock ??= {});
   Object.assign(control, { db, act });
+  if (mode === "busy") control.busy = Infinity;
   const findEntry = (id: string) => db.entries.find((e) => e.id === id) ?? no("entry", id);
   const findPage = (id: string) => db.pages.find((p) => p.id === id) ?? no("page", id);
   const pageAt = (workspace: string, address: string) => db.pages.find((p) => p.workspace === workspace && p.address === address);
@@ -47,7 +52,7 @@ export function mockFetch(mode: string): Fetch {
 
   const pageRow = (p: StoredPage) => {
     const { body: _b, sources: _s, history: _h, ...row } = p;
-    return { ...row, usefulness: usefulness(p), in_force: p.status !== "deprecated" && !p.superseded_by };
+    return { ...row, usefulness: usefulness(p), in_force: p.status !== "deprecated" && !p.superseded_by, outdated: sourceCorrections(db, p, Date.now()).length > 0 };
   };
   const correctionsOf = (id: string) => db.entries.filter((e) => e.about === id && e.type === "correction").map((e) => readEntry(db, e, Date.now()));
 
@@ -57,6 +62,7 @@ export function mockFetch(mode: string): Fetch {
       return { kind, id: to?.id ?? null, address, title: to?.title ?? null };
     };
     const cited = cites(db);
+    const corrections = sourceCorrections(db, p, Date.now());
     return {
       ...pageRow(p),
       body: p.body,
@@ -64,11 +70,12 @@ export function mockFetch(mode: string): Fetch {
         if (s.kind === "url") return { ...s, title: null, current_revision: null, state: "ok" };
         const e = db.entries.find((x) => x.id === s.ref);
         const now = e && readEntry(db, e, Date.now(), cited);
-        return { ...s, title: e?.title ?? null, current_revision: e?.revision ?? null, state: now?.superseded ? "superseded" : now?.expired ? "expired" : e && s.entry_revision! < e.revision ? "revised" : "ok" };
+        return { ...s, title: e?.title ?? null, current_revision: e?.revision ?? null, state: !e ? "deleted" : corrections.some((c) => c.about === e.id) ? "corrected" : now?.superseded ? "superseded" : now?.expired ? "expired" : s.entry_revision! < e.revision ? "revised" : "ok" };
       }),
       links_out: db.links.filter((l) => l.workspace === p.workspace && l.from === p.address).map((l) => link(l.to, l.kind)),
       links_in: db.links.filter((l) => l.workspace === p.workspace && l.to === p.address).map((l) => link(l.from, l.kind)),
       corrections: correctionsOf(p.id),
+      source_corrections: corrections,
       revisions: p.history.map(({ body: _, status: _s, type: _t, ...h }) => h).reverse(),
     };
   }
@@ -101,7 +108,10 @@ export function mockFetch(mode: string): Fetch {
         const p = pageAt(workspace, o.address)!;
         write(p, { title: o.title ?? p.title, body: o.body ?? p.body, status: o.status ?? p.status }, change, o.type);
         p.sources = p.sources.filter((s) => !o.remove_sources?.includes(s.ref));
-        for (const s of o.add_sources ?? []) p.sources.push({ kind: s.startsWith("e_") ? "entry" : "url", ref: s, entry_revision: s.startsWith("e_") ? findEntry(s).revision : null });
+        for (const s of o.add_sources ?? []) {
+          p.sources = p.sources.filter((x) => x.ref !== s);
+          p.sources.push({ kind: s.startsWith("e_") ? "entry" : "url", ref: s, entry_revision: s.startsWith("e_") ? findEntry(s).revision : null });
+        }
       } else if (o.op === "retire_page") {
         const p = pageAt(workspace, o.address)!;
         write(p, { title: p.title, body: p.body, status: "deprecated" }, change);
@@ -126,6 +136,30 @@ export function mockFetch(mode: string): Fetch {
     db.links = db.links.filter((l) => !(l.workspace === p.workspace && l.from === p.address && l.kind === "mentions"));
     for (const to of new Set(wikiLinks(p.body).map((l) => l.address))) db.links.push({ workspace: p.workspace, from: p.address, to, kind: "mentions" });
   }
+  /** Takes an item and its part of all other things away. */
+  function erase(x: StoredEntry | StoredPage) {
+    const page = "address" in x ? x : null;
+    const touches = (o: Operation) =>
+      page
+        ? ("address" in o && o.address === page.address) || ("from" in o && (o.from === page.address || o.to === page.address))
+        : (o.op === "supersede" && (o.entry === x.id || o.by === x.id)) || (o.op === "skip" && o.entries.includes(x.id));
+    for (const c of db.changes.filter((y) => y.workspace === x.workspace)) {
+      const operations = c.operations.flatMap((o) => (!touches(o) ? [o] : o.op === "skip" && o.entries.length > 1 ? [{ ...o, entries: o.entries.filter((e) => e !== x.id) }] : []));
+      const diffs = c.diffs.filter((d) => d.address !== (page?.address ?? x.id));
+      if (operations.length === c.operations.length && diffs.length === c.diffs.length && !c.operations.some(touches)) continue;
+      Object.assign(c, { operations, diffs, erased: true, ...(c.state === "held" && { state: "rejected" }) });
+    }
+    db.evidence = db.evidence.filter((e) => e.item !== x.id);
+    for (const a of db.activity) if (a.items.includes(x.id)) a.text = null;
+    for (const e of db.entries) {
+      if (e.about === x.id) e.about = null;
+      if (e.superseded_by === x.id) x.superseded_by ? (e.superseded_by = x.superseded_by) : Object.assign(e, { superseded_by: null, expires_at: Date.now() });
+    }
+    db.entries = db.entries.filter((e) => e !== x);
+    for (const p of db.pages) if (p.superseded_by === x.id) p.superseded_by = x.superseded_by;
+    db.pages = db.pages.filter((p) => p !== x);
+    if (page) db.links = db.links.filter((l) => !(l.workspace === page.workspace && (l.from === page.address || (l.to === page.address && l.kind !== "mentions"))));
+  }
   const sideOf = (p: StoredPage | undefined): Side | null => (p ? { title: p.title, body: p.body, status: p.status } : null);
 
   function health(ws?: string): Health {
@@ -146,7 +180,10 @@ export function mockFetch(mode: string): Fetch {
       duplicates,
       broken_links: links.filter((l) => pageAt(l.workspace, l.from) && !pageAt(l.workspace, l.to)).map((l) => row(pageAt(l.workspace, l.from)!, `It has a link to ${l.to}, but there is no page.`)),
       orphan_pages: pages.filter((p) => !links.some((l) => l.workspace === p.workspace && (l.from === p.address || l.to === p.address))).map((p) => row(p, "No link goes to it, and no link comes from it.")),
-      stale_sources: pages.flatMap((p) => pageDetail(p).sources.filter((s) => s.state === "revised" || s.state === "superseded").map((s): Finding => ({ ids: [p.id, s.ref], title: p.title, detail: `It uses the revision ${s.entry_revision} of "${s.title}". The present one is ${s.current_revision}.` }))),
+      stale_sources: pages.flatMap((p) => pageDetail(p).sources.filter((s) => s.state !== "ok" && s.state !== "expired").map((s): Finding => ({
+        ids: s.state === "deleted" ? [p.id] : [p.id, s.ref], title: p.title,
+        detail: s.state === "deleted" ? "One of its sources was deleted." : s.state === "corrected" ? `A person corrected "${s.title}".` : `It uses the revision ${s.entry_revision} of "${s.title}". The present one is ${s.current_revision}.`,
+      }))),
       contradictions: links.filter((l) => l.kind === "contradicts").flatMap((l) => {
         const [a, b] = [pageAt(l.workspace, l.from), pageAt(l.workspace, l.to)];
         return a && b ? [{ ids: [a.id, b.id], title: a.title, detail: `It says the opposite of "${b.title}".` }] : [];
@@ -181,7 +218,7 @@ export function mockFetch(mode: string): Fetch {
         if (relevance < 0.3) continue;
         const state = pageRow(p).in_force ? "in_force" : "retired";
         if (state === "retired") hidden.retired++;
-        const factors = { relevance, decay: 1, confidence: 1.5, usefulness: usefulness(p), pinned: p.pinned ? 1.5 : 1 };
+        const factors = { relevance, decay: 1, confidence: pageRow(p).outdated ? 0.5 : 1.5, usefulness: usefulness(p), pinned: p.pinned ? 1.5 : 1 };
         hits.push({ kind: "page", id: p.id, workspace: p.workspace, type: p.type, address: p.address, title: p.title, snippet: mark(p.body), factors, score: Object.values(factors).reduce((a, b) => a * b), state });
       }
       for (const s of db.entries) {
@@ -257,7 +294,7 @@ export function mockFetch(mode: string): Fetch {
     const at = `${method} ${what}${id ? "/:id" : ""}${more ? `/${more}` : ""}`;
     switch (at) {
       case "GET status":
-        return { name: "monumentum", version: "0.1.0", actor: { name: "ana", kind: "person", role: mode === "reader" ? "reader" : "curator", workspaces: null }, data_dir: "/home/ana/.local/share/monumentum", mcp_url: "http://127.0.0.1:4748/mcp", stdio_command: "monumentum mcp" };
+        return { name: "monumentum", version: "0.2.0", actor: { name: "ana", kind: "person", role: mode === "reader" ? "reader" : "curator", workspaces: null }, data_dir: "/home/ana/.local/share/monumentum", mcp_url: "http://127.0.0.1:4748/mcp", stdio_command: "monumentum mcp" };
       case "GET workspaces":
         return list(
           db.workspaces.map((w) => {
@@ -298,6 +335,9 @@ export function mockFetch(mode: string): Fetch {
         return list(rows, q);
       }
       case "POST entries": {
+        const text = JSON.stringify([body.type, body.title, body.content, body.topic]);
+        const first = receipts.get(`${body.workspace} ${body.request_key}`);
+        if (first) return { ...first.receipt, outcome: "retried", ...(first.text !== text && { note: "The text is different from the first one, so nothing was saved. Save it again with a new request key." }) };
         const e = makeEntry(r, { workspace: body.workspace, type: body.type, title: body.title, content: body.content, at: now, person: true });
         const clean = String(body.content).replace(/(password|token|secret)\s*[=:]\s*\S+/gi, "$1=[redacted]");
         const redacted = clean === body.content ? 0 : 1;
@@ -306,7 +346,9 @@ export function mockFetch(mode: string): Fetch {
         const about = db.entries.find((x) => x.id === body.about) ?? db.pages.find((x) => x.id === body.about);
         if (about) (about.corrected_count++, about.against++, db.evidence.push({ item: about.id, session: null, fact: "corrected", weight: 1, day: toDateInput(now) }));
         act({ workspace: e.workspace, action: body.type === "correction" ? "correct" : "save", items: [e.id] });
-        return { id: e.id, outcome: "created", revision: 1, redacted, similar: [] };
+        const receipt: Receipt = { id: e.id, outcome: "created", revision: 1, redacted, similar: [] };
+        if (body.request_key) receipts.set(`${body.workspace} ${body.request_key}`, { text, receipt });
+        return receipt;
       }
       case "GET entries/:id": {
         const e = findEntry(id!);
@@ -325,6 +367,27 @@ export function mockFetch(mode: string): Fetch {
         if (body.protected !== undefined) (x as StoredPage).protected = body.protected;
         act({ workspace: x.workspace, action: "mark", items: [x.id], text: Object.keys(body)[0] ?? null });
         return what === "pages" ? pageRow(x as StoredPage) : readEntry(db, x as StoredEntry, now);
+      }
+      case "DELETE entries/:id":
+      case "DELETE pages/:id": {
+        const x = what === "pages" ? findPage(id!) : findEntry(id!);
+        erase(x);
+        act({ workspace: x.workspace, action: "delete", items: [x.id] });
+        return { ok: true };
+      }
+      case "DELETE workspaces/:id": {
+        if (id === "shared") throw new Refuse(400, "invalid", "The workspace `shared` cannot be deleted.", "Delete its entries and pages one by one.");
+        if (!db.workspaces.some((w) => w.name === id)) no("workspace", id!);
+        const others = <T extends { workspace: string }>(l: T[]) => l.filter((x) => x.workspace !== id);
+        db.workspaces = db.workspaces.filter((w) => w.name !== id);
+        db.entries = others(db.entries);
+        db.pages = others(db.pages);
+        db.links = others(db.links);
+        db.changes = others(db.changes);
+        db.sessions = others(db.sessions);
+        db.activity = others(db.activity);
+        act({ workspace: id!, action: "delete" });
+        return { ok: true };
       }
       case "GET pages":
         return list(db.pages.filter((p) => (!ws || p.workspace === ws) && (!q.get("status") || p.status === q.get("status"))).map(pageRow), q);
@@ -349,7 +412,7 @@ export function mockFetch(mode: string): Fetch {
         if (target) rival(target);
         apply(body.workspace, operations, cid);
         const diffs = addresses.map((address, i) => ({ address, before: before[i]!, after: sideOf(pageAt(body.workspace, address)) }));
-        const c = { id: cid, workspace: body.workspace, author: "ana", author_kind: "person" as const, session: null, note: body.note, created_at: now, state: "applied" as const, held_because: [], operations, fingerprint: cid.repeat(5), decided_by: null, decided_at: null, comment: null, diffs };
+        const c = { id: cid, workspace: body.workspace, author: "ana", author_kind: "person" as const, session: null, note: body.note, created_at: now, state: "applied" as const, held_because: [], operations, fingerprint: cid.repeat(5), decided_by: null, decided_at: null, comment: null, erased: false, diffs };
         db.changes.unshift(c);
         act({ workspace: body.workspace, action: "change", items: addresses.flatMap((a) => pageAt(body.workspace, a)?.id ?? []), text: body.note });
         const { diffs: _, ...row } = c;
@@ -359,6 +422,7 @@ export function mockFetch(mode: string): Fetch {
       case "POST changes/:id/reject":
       case "POST changes/:id/undo": {
         const c = db.changes.find((x) => x.id === id) ?? no("change", id!);
+        if (more === "undo" && c.erased) throw new Refuse(409, "wrong_state", "A part of this change was deleted for ever.", "It cannot be undone. Make a new change.");
         if (more === "undo" ? c.state !== "applied" : c.state !== "held") throw new Refuse(409, "wrong_state", `This change is ${c.state}.`, "Read the list again.");
         const pages = c.diffs.flatMap((d) => pageAt(c.workspace, d.address) ?? []);
         if (more === "approve") {
@@ -485,6 +549,10 @@ export function mockFetch(mode: string): Fetch {
     try {
       if (mode === "denied") throw new Refuse(401, "unauthorized", "The key is not correct.", "Use the key from `monumentum serve`.");
       if (mode === "error" && !["/status", "/workspaces"].includes(path)) throw new Refuse(500, "internal", "The database is not readable.", "Look at the log of the server, then try again.");
+      if (control.busy && !["/status", "/workspaces"].includes(path)) {
+        control.busy--;
+        throw new Refuse(503, "busy", "Other processes write to the memory without a pause.", "Nothing was written. Send the same call again.");
+      }
       const answer = json(200, route(init.method ?? "GET", path, u.searchParams, init.body ? JSON.parse(String(init.body)) : {}));
       const late = control.delay?.(path + u.search) ?? 0;
       if (late) await new Promise((done) => setTimeout(done, late));

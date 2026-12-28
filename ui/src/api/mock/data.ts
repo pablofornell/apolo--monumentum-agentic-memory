@@ -273,7 +273,7 @@ export function makeDb(now: number): Db {
   const change = (c: Partial<Change> & Pick<Change, "workspace" | "note" | "operations" | "state">, diffs: Db["changes"][number]["diffs"], hours: number) => {
     const id = newId(r, "c_");
     const session = db.sessions.find((s) => s.workspace === c.workspace && s.closed_at);
-    db.changes.push({ id, author: "claude-code", author_kind: "agent", session: session?.id ?? null, created_at: now - hours * HOUR, held_because: [], fingerprint: Array.from({ length: 64 }, () => "0123456789abcdef"[r.int(16)]).join(""), decided_by: null, decided_at: null, comment: null, ...c, diffs });
+    db.changes.push({ id, author: "claude-code", author_kind: "agent", session: session?.id ?? null, created_at: now - hours * HOUR, held_because: [], fingerprint: Array.from({ length: 64 }, () => "0123456789abcdef"[r.int(16)]).join(""), decided_by: null, decided_at: null, comment: null, erased: false, ...c, diffs });
     return id;
   };
   const pool = page("database/connection-pool");
@@ -315,11 +315,24 @@ export function makeDb(now: number): Db {
   change({ workspace: "atlas-api", author: "cursor", note: "Clients can read the message", state: "undone", decided_by: PERSON, decided_at: now - 9 * DAY, comment: "The message can change. Clients must read the code only.", operations: [{ op: "update_page", address: errs.address, base_revision: errs.revision, body: "" }] }, [{ address: errs.address, before: side(errs), after: side(errs, errs.body.replace("A client must use the code. The message is for people and can change.", "A client can use the code or the message.")) }], 220);
   const redis = page("decisions/no-redis");
   change({ workspace: "atlas-api", author: "codex", note: "Plan Redis for the limits", state: "rejected", held_because: ["verified"], decided_by: PERSON, decided_at: now - 14 * DAY, comment: "We have 4 replicas. The limit to look again is 8.", operations: [{ op: "update_page", address: redis.address, base_revision: redis.revision, body: "" }] }, [{ address: redis.address, before: side(redis), after: side(redis, redis.body.replace("the API has no Redis", "the API gets Redis in January")) }], 350);
-  db.changes.push({ id: newId(r, "c_"), workspace: "lumen-web", author: "night-shift", author_kind: "agent", session: null, note: "Take three finished steps out of the queue", created_at: now - 50 * HOUR, state: "applied", held_because: [], operations: [{ op: "skip", entry: entry("Tried WebGL for the small charts").id, reason: "Already in the page about charts" }, { op: "link", from: "testing/end-to-end", to: "design/colour", kind: "related" }], fingerprint: "0".repeat(64), decided_by: null, decided_at: null, comment: null, diffs: [] });
+  db.changes.push({ id: newId(r, "c_"), workspace: "lumen-web", author: "night-shift", author_kind: "agent", session: null, note: "Take three finished steps out of the queue", created_at: now - 50 * HOUR, state: "applied", held_because: [], operations: [{ op: "skip", entries: ["Tried WebGL for the small charts", "Tried `content-visibility` for the table", "The date picker does not work with a screen reader"].map((t) => entry(t).id), reason: "Already in the page about charts" }, { op: "link", from: "testing/end-to-end", to: "design/colour", kind: "related" }], fingerprint: "0".repeat(64), decided_by: null, decided_at: null, comment: null, erased: false, diffs: [] });
+  // Its page had a password in it, and a person deleted that page for ever.
+  const erased = random(11);
+  db.changes.push({ id: newId(erased, "c_"), workspace: "harbor-infra", author: "codex", author_kind: "agent", session: null, note: "Write down how to reach the second server", created_at: now - 74 * HOUR, state: "applied", held_because: [], operations: [], fingerprint: "1".repeat(64), decided_by: null, decided_at: null, comment: null, erased: true, diffs: [] });
   db.changes.sort((a, b) => b.created_at - a.created_at);
 
   for (const c of db.changes) db.activity.push({ id: 0, at: c.created_at, actor: c.author, actor_kind: "agent", workspace: c.workspace, session: c.session, action: c.state === "held" ? "hold" : "change", items: c.diffs.flatMap((d) => db.pages.find((p) => p.workspace === c.workspace && p.address === d.address)?.id ?? []), text: c.note });
   db.activity.push({ id: 0, at: now - 5 * DAY, actor: PERSON, actor_kind: "person", workspace: "atlas-api", session: null, action: "mark", items: [entry("The staging database is a copy from each Monday").id], text: "verified" });
+  for (const id of [newId(erased, "p_"), newId(erased, "e_")]) db.activity.push({ id: 0, at: now - 70 * HOUR, actor: PERSON, actor_kind: "person", workspace: "harbor-infra", session: null, action: "delete", items: [id], text: null });
+  // One source of a page is gone, and a person corrected one source of another page.
+  page("secrets/rotation").sources.push({ kind: "entry", ref: db.activity.at(-1)!.items[0]!, entry_revision: 1 });
+  const late = makeEntry(erased, { workspace: "harbor-infra", type: "correction", title: "The NAS starts its own jobs at 04:00", content: "It was 03:00 until the update of December. The full backup can stay at 03:10, but it must end before 04:00.", at: now - 20 * HOUR, person: true });
+  const nas = entry("The NAS runs its own jobs at 03:00");
+  late.about = nas.id;
+  nas.corrected_count++;
+  nas.against++;
+  db.entries.push(late);
+  db.evidence.push({ item: nas.id, session: null, fact: "corrected", weight: 1, day: toDateInput(late.created_at) });
   db.activity.sort((a, b) => a.at - b.at).forEach((a, i) => (a.id = i + 1));
 
   const key = (name: string, kind: "agent" | "person", role: Role, workspaces: string[] | null, days: number, used: number | null) =>
@@ -397,6 +410,16 @@ export function readEntry(db: Db, e: StoredEntry, now: number, cited = cites(db)
   const superseded = e.superseded_by !== null;
   const in_force = !expired && !superseded;
   return { ...row, age_days: age, decay: decayOf(e.type, e.fresh_from, now), usefulness, expires_on, expired, superseded, in_force, cited: cited.has(e.id), candidate, waiting: in_force && !cited.has(e.id) && !["step", "summary", "correction"].includes(e.type) };
+}
+
+/** The corrections of the sources that the page does not know: it does not cite them, and no person verified it after them. */
+export function sourceCorrections(db: Db, p: StoredPage, now: number): Entry[] {
+  if (p.status === "deprecated" || p.superseded_by) return [];
+  const sources = new Set(p.sources.map((s) => s.ref));
+  return db.entries
+    .filter((e) => e.type === "correction" && e.about !== null && sources.has(e.about) && !p.sources.some((s) => s.ref === e.id && s.entry_revision === e.revision) && !(p.verified_at !== null && p.verified_at >= e.updated_at))
+    .map((e) => readEntry(db, e, now))
+    .filter((e) => e.in_force);
 }
 
 export function graphEdges(db: Db): GraphEdge[] {

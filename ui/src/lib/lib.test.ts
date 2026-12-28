@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { snippets, words } from "./connect";
 import { match } from "./fuzzy";
 import { formatRoute, keyInHash, parseRoute } from "./route";
-import { marked } from "./text";
+import { marked, receiptText } from "./text";
 import { treeRows } from "./tree";
 
 describe("routes", () => {
@@ -49,6 +49,19 @@ describe("names", () => {
     expect(marked("a \u0002hit\u0003 <b>")).toEqual([{ text: "a ", hit: false }, { text: "hit", hit: true }, { text: " <b>", hit: false }]);
     const text = (s: string) => marked(s).map((p) => (p.hit ? `(${p.text})` : p.text)).join("");
     expect(text("## The **\u000232\u0003** in `C#`, see [[a/\u0002b\u0003]] and [[a/b|the \u0002pool\u0003]] 2 * 3")).toBe("The (32) in C#, see a/(b) and the (pool) 2 * 3");
+  });
+});
+
+describe("what a save tells", () => {
+  const r = { outcome: "created", redacted: 0 } as const;
+  it("has the secrets and the note of the server", () => {
+    expect(receiptText(r, true)).toBe("Saved.");
+    expect(receiptText({ ...r, redacted: 2, note: " Look at it. " }, true)).toBe("Saved. 2 secrets were removed. Look at it.");
+    expect(receiptText({ ...r, outcome: "retried", note: "The text is different, so nothing was saved." }, true)).toBe("It was saved before. The text is different, so nothing was saved.");
+  });
+  it("tells a verified text only to a person who can verify", () => {
+    expect(receiptText({ ...r, outcome: "repeated" }, true)).toContain("verified");
+    expect(receiptText({ ...r, outcome: "repeated" }, false)).not.toContain("verified");
   });
 });
 

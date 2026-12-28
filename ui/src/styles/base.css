@@ -131,6 +131,8 @@ hr { border: 0; border-top: 1px solid var(--faint); }
   &:active:not(:disabled), &[aria-pressed="true"], &.solid { background: var(--ink); border-color: var(--ink); color: var(--bg); > .icon { color: inherit; } }
   &.solid { font-weight: 550; }
   &.solid:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 86%, var(--bg)); }
+  /* It deletes for ever. Only its line and its sign have the alert colour: text never has a colour. */
+  &.danger:not(:disabled) { border-color: var(--alert); > .icon { color: var(--alert); } &:hover { background: var(--faint); } &:active { background: var(--ink); > .icon { color: inherit; } } }
 }
 .input {
   width: 100%;
@@ -278,6 +280,7 @@ dialog { color: inherit; border: 1px solid var(--hair); background: var(--bg); p
   gap: 8px;
   min-height: 28px;
   padding: 0 10px 0 7px;
+  &.danger .icon { color: var(--alert); }
   &.active { background: var(--ink); color: var(--bg); .menu-aside, .icon { color: inherit; } }
   &[aria-disabled="true"] { opacity: 0.4; }
 }
@@ -342,6 +345,8 @@ dialog { color: inherit; border: 1px solid var(--hair); background: var(--bg); p
 .dialog-body { display: grid; gap: 16px; padding: 14px 20px 20px; }
 .dialog-lead { color: var(--dim); line-height: 1.55; text-wrap: pretty; b { color: var(--ink); font-weight: 600; } }
 .dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--faint); }
+.removal { display: grid; gap: 18px; line-height: 1.55; overflow-wrap: anywhere; section { display: grid; gap: 8px; justify-items: start; } p { text-wrap: pretty; } }
+.removal-list { max-height: 30vh; padding: 2px 0; overflow: hidden auto; }
 .form-error { margin: 0 20px 14px; padding: 8px 12px; border: 1px solid var(--alert); }
 .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; label { display: flex; align-items: center; gap: 8px; min-height: 26px; } input { accent-color: var(--ink); } }
 .secret pre { font-size: var(--text-md); }

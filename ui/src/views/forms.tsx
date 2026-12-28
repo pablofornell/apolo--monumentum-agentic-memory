@@ -12,13 +12,13 @@ import { Dialog, openDialog } from "../ui/Dialog";
 import { toast } from "../ui/Toasts";
 
 /** A dialog with one form. An error stays in the form, and the text stays too. */
-export function FormDialog(props: { title: string; yes: string; ready: boolean; class?: string; close(): void; send(): Promise<unknown>; /** Shows more than the message of a refusal. */ refused?(e: ApiError, dismiss: () => void): JSX.Element; children: JSX.Element }) {
+export function FormDialog(props: { title: string; yes: string; ready: boolean; class?: string; /** Nothing brings back what it does. The focus starts on Cancel, or in a box, and no key sends it from there. */ danger?: boolean; close(): void; send(): Promise<unknown>; /** Shows more than the message of a refusal. */ refused?(e: ApiError, dismiss: () => void): JSX.Element; children: JSX.Element }) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<ApiError | null>(null);
   let form!: HTMLFormElement;
   let touched = false;
   /** Only a text is hard to write again. A choice or a date is not. */
-  const lost = () => (touched && [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input:not([type=date], [type=checkbox])")].some((x) => x.value.trim()) ? "Your text is not saved, and it goes away." : null);
+  const lost = () => (touched && !props.danger && [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input:not([type=date], [type=checkbox])")].some((x) => x.value.trim()) ? "Your text is not saved, and it goes away." : null);
   const submit = async (e: SubmitEvent) => {
     e.preventDefault();
     if (busy() || !props.ready) return;
@@ -34,12 +34,12 @@ export function FormDialog(props: { title: string; yes: string; ready: boolean; 
   };
   return (
     <Dialog label={props.title} class={error() && props.refused ? "wide" : props.class} guard={lost} onClose={props.close}>
-      <form ref={form} onInput={() => (touched = true)} onSubmit={submit} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.currentTarget.requestSubmit()}>
+      <form ref={form} onInput={() => (touched = true)} onSubmit={submit} onKeyDown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && !props.danger && e.currentTarget.requestSubmit()}>
         <div class="dialog-body">{props.children}</div>
         <Show when={error()}>{(e) => props.refused?.(e(), () => setError(null)) ?? <p class="form-error" role="alert">{e().message} {e().hint}</p>}</Show>
         <footer class="dialog-foot">
-          <Button onClick={props.close}>Cancel</Button>
-          <Button solid type="submit" disabled={busy() || !props.ready}>{props.yes}</Button>
+          <Button autofocus={props.danger} onClick={props.close}>Cancel</Button>
+          <Button solid={!props.danger} class={props.danger ? "danger" : ""} icon={props.danger ? "trash" : undefined} type="submit" disabled={busy() || !props.ready}>{props.yes}</Button>
         </footer>
       </form>
     </Dialog>
@@ -59,7 +59,13 @@ export function newEntry() {
     const [title, setTitle] = createSignal("");
     const [content, setContent] = createSignal("");
     const [topic, setTopic] = createSignal("");
-    const request_key = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+    // A second try of the same text is one save. A text that changed after a failed try is a different save, or the server drops it.
+    let tried = "";
+    let request_key = "";
+    const keyFor = (text: string) => {
+      if (text !== tried) [tried, request_key] = [text, crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`];
+      return request_key;
+    };
     const types = () => ENTRY_TYPES.filter((t) => (t === "correction" ? can("curate", ws()) : t !== "summary")).map((t) => ({ value: t, label: t, hint: life(t, ws()) }));
     return (
       <FormDialog
@@ -68,7 +74,8 @@ export function newEntry() {
         close={close}
         ready={!!title().trim() && !!content().trim()}
         send={async () => {
-          const r = await api().saveEntry({ workspace: ws(), type: type(), title: title().trim(), content: content().trim(), topic: topic().trim() || undefined, request_key });
+          const e = { workspace: ws(), type: type(), title: title().trim(), content: content().trim(), topic: topic().trim() || undefined };
+          const r = await api().saveEntry({ ...e, request_key: keyFor(JSON.stringify(e)) });
           refresh();
           tellReceipt(r);
         }}

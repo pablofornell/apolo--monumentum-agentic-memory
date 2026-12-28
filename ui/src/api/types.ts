@@ -96,6 +96,8 @@ export interface Receipt {
   revision: number;
   redacted: number;
   similar: { id: string; title: string }[];
+  /** More to know, for example that the text was not saved. */
+  note?: string;
 }
 
 export interface PageRow {
@@ -122,6 +124,8 @@ export interface PageRow {
   corrected_count: number;
   usefulness: number;
   in_force: boolean;
+  /** A person corrected a source, and the page does not know it. */
+  outdated: boolean;
 }
 export interface PageSource {
   kind: "entry" | "url";
@@ -129,7 +133,7 @@ export interface PageSource {
   title: string | null;
   entry_revision: number | null;
   current_revision: number | null;
-  state: "ok" | "revised" | "superseded" | "expired";
+  state: "ok" | "revised" | "superseded" | "expired" | "corrected" | "deleted";
 }
 export const LINK_KINDS = ["mentions", "depends_on", "part_of", "supersedes", "contradicts", "related"] as const;
 export type LinkKind = (typeof LINK_KINDS)[number];
@@ -145,6 +149,8 @@ export interface PageDetail extends PageRow {
   links_out: PageLink[];
   links_in: PageLink[];
   corrections: Entry[];
+  /** The corrections that make the page outdated. */
+  source_corrections: Entry[];
   revisions: { revision: number; title: string; author: string; author_kind: ActorKind; change: string | null; at: number }[];
 }
 export interface PageRevision {
@@ -174,7 +180,7 @@ export type Operation =
   | { op: "retire_page"; address: string; base_revision: number; replaced_by?: string }
   | { op: "link" | "unlink"; from: string; to: string; kind: LinkKind }
   | { op: "supersede"; entry: string; by: string }
-  | { op: "skip"; entry: string; reason: string };
+  | { op: "skip"; entries: string[]; reason: string };
 export type ChangeState = "applied" | "held" | "rejected" | "undone";
 export interface Change {
   id: string;
@@ -191,6 +197,8 @@ export interface Change {
   decided_by: string | null;
   decided_at: number | null;
   comment: string | null;
+  /** A part of it was deleted for ever, so nobody can undo it. It can be without operations and differences. */
+  erased: boolean;
 }
 export interface Side {
   title: string;
@@ -204,7 +212,7 @@ export interface ChangeDetail extends Change {
 
 export type Action =
   | "open" | "close" | "search" | "read" | "context" | "save" | "revise" | "repeat"
-  | "change" | "hold" | "approve" | "reject" | "undo" | "correct" | "mark";
+  | "change" | "hold" | "approve" | "reject" | "undo" | "correct" | "mark" | "delete";
 export interface Activity {
   id: number;
   at: number;
@@ -213,6 +221,7 @@ export interface Activity {
   workspace: string;
   session: string | null;
   action: Action;
+  /** Empty for a workspace that was deleted. */
   items: string[];
   text: string | null;
 }

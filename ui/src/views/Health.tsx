@@ -11,7 +11,7 @@ import { Bar, ItemLink, WithIds } from "../ui/Item";
 export const FINDING: Record<FindingKind, { title: string; what: string; by: "you" | "compile" | "sleep" }> = {
   contradictions: { title: "Contradictions", what: "Two pages say the opposite. One of them is wrong.", by: "you" },
   broken_links: { title: "Broken links", what: "A page has a link to an address without a page.", by: "sleep" },
-  stale_sources: { title: "Old sources", what: "The source of a page changed after the page used it.", by: "sleep" },
+  stale_sources: { title: "Old sources", what: "A source changed after the page used it, a person corrected it, or it was deleted.", by: "sleep" },
   duplicates: { title: "Duplicates", what: "Two entries say almost the same.", by: "sleep" },
   orphan_pages: { title: "Alone", what: "No link goes to the page, and none comes from it.", by: "sleep" },
   candidates: { title: "Candidates", what: "Useful in 3 sessions or more, on 2 days or more. They are ready to become pages.", by: "compile" },
@@ -23,7 +23,9 @@ const BY = { you: "a person", compile: "compile", sleep: "sleep" };
 export default function Health() {
   const q = useQuery(() => workspace() ?? "*", () => api().health(inView()));
   const [ws, setWs] = createSignal(homeWorkspace());
-  const target = () => workspace() ?? ws();
+  // A workspace can go while this view is open.
+  const one = () => (workspaces().some((w) => w.name === ws()) ? ws() : homeWorkspace());
+  const target = () => workspace() ?? one();
   const some = createMemo(() => FINDINGS.filter((k) => q.data?.[k]?.length));
   const repairs = () => some().filter((k) => k !== "waiting" && k !== "candidates");
   return (
@@ -33,7 +35,7 @@ export default function Health() {
         <section class="upkeep">
           <div class="upkeep-head">
             <p>Monumentum has no model of its own. A connected agent does the upkeep: copy a text, and give it to the agent.</p>
-            <Show when={!workspace()}><Select label="Workspace" prefix="for" value={ws()} options={workspaces().map((w) => ({ value: w.name, label: w.name }))} onChange={setWs} /></Show>
+            <Show when={!workspace()}><Select label="Workspace" prefix="for" value={one()} options={workspaces().map((w) => ({ value: w.name, label: w.name }))} onChange={setWs} /></Show>
           </div>
           <div class="upkeep-cards">
             <For each={[{ mode: "compile" as const, title: "Compile", text: "Turns waiting entries into pages, with their sources." }, { mode: "sleep" as const, title: "Sleep", text: "Tidies: joins duplicates, links pages, finds contradictions." }]}>

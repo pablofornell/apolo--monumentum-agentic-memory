@@ -10,11 +10,15 @@ import { Mark, markOfNode } from "./Mark";
 /** The mark and the title of any entry or page. Without data it shows the id: an old id can be gone. */
 export function ItemLink(props: { id: string; title?: string | null; class?: string; plain?: boolean }) {
   const node = createMemo(() => index().byId.get(props.id));
+  /** An entry or a page that is not in the index and has no title: somebody deleted it, and its link goes nowhere. */
+  const gone = () => !node() && !props.title && index().ready && /^[ep]_/.test(props.id);
   return (
-    <a class={`item-link ${props.class ?? ""}`} href={hrefOf(props.id)}>
-      <Show when={!props.plain && node()}>{(n) => <Mark of={markOfNode(n())} size={14} />}</Show>
-      <span>{plainTitle(node()?.title ?? props.title ?? props.id)}</span>
-    </a>
+    <Show when={!gone()} fallback={<span class={`item-link gone ${props.class ?? ""}`}><span>{props.id}</span></span>}>
+      <a class={`item-link ${props.class ?? ""}`} href={hrefOf(props.id)}>
+        <Show when={!props.plain && node()}>{(n) => <Mark of={markOfNode(n())} size={14} />}</Show>
+        <span>{plainTitle(node()?.title ?? props.title ?? props.id)}</span>
+      </a>
+    </Show>
   );
 }
 
@@ -25,7 +29,7 @@ export const WithIds = (props: { text: string }) => (
 
 const VERB: Record<Action, string> = {
   open: "opened a session", close: "closed a session", search: "searched", read: "read", context: "got the context", save: "saved", revise: "revised", repeat: "repeated",
-  change: "changed", hold: "proposed", approve: "approved", reject: "rejected", undo: "took back", correct: "corrected", mark: "marked",
+  change: "changed", hold: "proposed", approve: "approved", reject: "rejected", undo: "took back", correct: "corrected", mark: "marked", delete: "deleted",
 };
 /** Actions that change the memory are strong, the others are quiet. */
 const QUIET = new Set<Action>(["open", "close", "search", "read", "context"]);
@@ -33,6 +37,12 @@ const QUIET = new Set<Action>(["open", "close", "search", "read", "context"]);
 export function ActivityRow(props: { a: Activity; session?: boolean; from?: string }) {
   const a = () => props.a;
   const many = () => a().items.length > (props.session ? 12 : 1) || (["search", "context", "close"].includes(a().action) && !props.session);
+  const verb = () => {
+    const { action, items } = a();
+    if (action !== "delete") return VERB[action] ?? action;
+    return !items.length ? "deleted the workspace" : items.length > 1 ? "deleted" : items[0]!.startsWith("p_") ? "deleted a page" : "deleted an entry";
+  };
+  const wholeWorkspace = () => a().action === "delete" && !a().items.length;
   /** The server gives the title of the item as the text. The link below shows it already. */
   const named = () => !many() && a().items.some((id) => index().byId.get(id)?.title === a().text);
   return (
@@ -42,11 +52,12 @@ export function ActivityRow(props: { a: Activity; session?: boolean; from?: stri
       <div>
         <p>
           <Show when={!props.session}><b>{a().actor}</b> </Show>
-          {VERB[a().action] ?? a().action}
+          {verb()}
+          <Show when={wholeWorkspace()}> <b>{a().workspace}</b></Show>
           <Show when={a().action === "hold"}><span class="tag alert">waits for a person</span></Show>
           <Show when={a().text && !named()}> <q>{a().text}</q></Show>
           <Show when={a().items.length && many()}><span class="dim"> · {count(a().items.length, "item")}</span></Show>
-          <Show when={!props.session && !workspace()}><span class="dim"> · {a().workspace}</span></Show>
+          <Show when={!props.session && !workspace() && !wholeWorkspace()}><span class="dim"> · {a().workspace}</span></Show>
         </p>
         <Show when={a().items.length && !many()}>
           <div class="activity-items"><For each={a().items}>{(id) => <ItemLink id={id} />}</For></div>

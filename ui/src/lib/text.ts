@@ -1,5 +1,15 @@
+import type { Receipt } from "../api/types";
+
 /** `1 page`, `4 pages`. */
 export const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
+/** What the server did with a saved text. `note` comes from the server, for example when nothing was saved. */
+export function receiptText(r: Pick<Receipt, "outcome" | "redacted" | "note">, verifies: boolean): string {
+  const what = {
+    created: "Saved.", revised: "Saved as a new revision of the same topic.", retried: "It was saved before.",
+    repeated: verifies ? "The same text was there. It is verified now, and its clock starts again." : "The same text was there. Its clock starts again.",
+  }[r.outcome];
+  return [what, r.redacted && `${r.redacted === 1 ? "1 secret was" : `${r.redacted} secrets were`} removed.`, r.note?.trim()].filter(Boolean).join(" ");
+}
 export const percent = (v: number) => `${Math.round(v * 100)}%`;
 
 /** Cuts a snippet of the search at its marks (U+0002 … U+0003). The rest is plain text: the signs of Markdown go. */

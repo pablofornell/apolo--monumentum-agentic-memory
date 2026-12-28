@@ -15,23 +15,26 @@ import { fade, Mark, markOfEntry } from "../ui/Mark";
 import { Markdown } from "../ui/Markdown";
 import { openMenu } from "../ui/Menu";
 import { correct, setExpiry } from "./forms";
+import { deleteEntry } from "./remove";
 import type { Evidence, Entry } from "../api/types";
 
 export function Corrections(props: { list: Entry[] }) {
   return (
     <Show when={props.list.length}>
       <aside class="corrections" aria-label="Corrections">
-        <For each={props.list}>
-          {(c) => (
-            <article>
-              <h3><Mark of={markOfEntry(c)} size={14} /> <a href={`#/journal/${c.id}`}>{plainTitle(c.title)}</a></h3>
-              <p>{c.content}</p>
-              <small>{c.author} · {ago(c.created_at, now())}</small>
-            </article>
-          )}
-        </For>
+        <For each={props.list}>{(c) => <Correction c={c} />}</For>
       </aside>
     </Show>
+  );
+}
+export function Correction(props: { c: Entry; about?: boolean }) {
+  const c = () => props.c;
+  return (
+    <article>
+      <h3><Mark of={markOfEntry(c())} size={14} /> <a href={`#/journal/${c().id}`}>{plainTitle(c().title)}</a></h3>
+      <p>{c().content}</p>
+      <small>{c().author} · {ago(c().created_at, now())}<Show when={props.about && c().about}>{(id) => <> · about <ItemLink id={id()} plain /></>}</Show></small>
+    </article>
   );
 }
 
@@ -93,6 +96,7 @@ function Body(props: { e: EntryDetail; peek?: boolean; onClose?(): void }) {
         ] : []),
         { label: "Show in the graph", icon: "graph", run: () => go("graph", e().id) },
         { label: "Copy the id", icon: "copy", run: () => void navigator.clipboard?.writeText(e().id) },
+        ...(curate() ? [null, { label: "Delete for ever", icon: "trash" as const, danger: true, run: () => deleteEntry(e()) }] : []),
       ],
       "More actions",
     );

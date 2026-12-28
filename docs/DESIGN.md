@@ -16,6 +16,7 @@ Monumentum has the family look of Mindcorpus: a flat ground, one ink, lines of 1
 | Text never has a series colour | A coloured sign stands beside the text |
 | A form tells the kind | Page: square. Entry: round. Correction: a diamond in the graph |
 | Nothing is only a colour | Each type has its name near it, and each state has its own form |
+| The alert colour is rare | It marks a correction, what waits for a person, what is wrong or goes away, and the one button that deletes for ever. On controls and tags it is a line or a sign, and the text stays ink |
 | Each picture answers a question | See the table of the views |
 | Nothing moves without a reason | Motion shows a change of the data, a new place, or that the app waits |
 
@@ -84,6 +85,10 @@ The seven colours came from a search, not from the eye: in the graph any two can
 
 The rail is at the left, the stage in the middle, the context of the item at the right. Below 1080 px the rail shows only icons. Below 820 px a list and its item take turns. Below 640 px the rail is a bar at the bottom.
 
+**An outdated page** has a source that a person corrected, and the page does not know it. The tree, the overview and the search show the word `outdated` with it. Above its text a notice has each correction and the two ways to end it: "Edit with the correction" opens the editor with the correction as a source, and "The page is right" verifies the page. A verified page can get this notice too, so the second button verifies it once more.
+
+**A change with a deleted part** (`erased`) says so in one line, and has no "Take it back". If nothing of it is left, it says that too.
+
 **The cross-section** (Home) is the memory as ground: a block for each item, new layers at the top, pages as the rock below. In a layer each type is a vein, so amounts are easy to compare. The blocks get smaller when the memory grows, and the picture keeps its height.
 
 **The clock of an entry** draws its worth from the last use to the wall where it expires, with today on the line.
@@ -115,8 +120,8 @@ It has three forms of the same items, and items fly from one to the next:
 
 - The server is the truth. A view asks for its data again when an event says that something changed (`state/query.ts`), and only what is different is drawn again. So nothing flickers, and the place in a list stays.
 - `/api/events` is read with `fetch`, because the key goes in a header. A lost connection comes back with a growing wait, and then all data is read again.
-- `/api/graph` is also the cache of titles, so ids in activity and links have a name without more requests.
-- Every view has a state for loading (after 250 ms, so a quick answer has no flash), empty, error and no access.
+- `/api/graph` is also the cache of titles, so ids in activity and links have a name without more requests. An entry or a page that is not in it was deleted: its id shows without a link.
+- Every view has a state for loading (after 250 ms, so a quick answer has no flash), empty, error and no access. An error has "Try again", also `busy`. Old data stays when a read fails, but not if the answer is `not_found`: then somebody deleted the item.
 - An edit sends its base revision. If the page moved, the editor keeps your text and shows the difference.
 
 ## Safety
@@ -131,6 +136,16 @@ img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; fo
 ```
 
 `style-src` needs `'unsafe-inline'` because CodeMirror adds its style element, and the interface sets sizes on elements. The desktop app adds its server to `connect-src`.
+
+## Delete for ever
+
+Nothing brings a deleted item back, so this action is quiet, and its dialog is not.
+
+- It is the last action of the menu of an entry or a page, and the last line of the settings of a workspace. Only a person who can curate sees it, and `shared` does not have it. In a list or as a key it does not exist.
+- The dialog says what goes, what stays (with links to the pages that can still have the text) and a milder way, which is one click away: an expiry date, or to retire the page. For a workspace the person types its name, beside the numbers of entries and pages.
+- The focus starts on "Cancel" or in the box for the name, never on the button that deletes. `Ctrl Enter` does not work here.
+- After it, the view goes to the list, or the settings show the other workspaces. The local drafts of the item go too, because they have its text. The message has no "Undo".
+- When somebody else deletes the open item, its text goes from the screen. If the open workspace goes, all workspaces are in view, and a message tells why. A text in the editor stays, because the person typed it.
 
 ## Access
 
@@ -151,6 +166,7 @@ img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; fo
 - Live events bring new data at any time. A form never takes its text from an effect on that data: it keeps what is typed apart (`typed ?? stored`).
 - Each entry (`new?from=`) and each address (`new?address=`) has its own draft. A draft has all fields, and what the person began with.
 - "Keep mine" keeps only what the person changed. All other fields come from the newest revision, and a table shows them first (`lib/merge.ts`).
+- A save that failed can be sent again as the same save. If the text changed in the meantime, it is a different save, because the server drops a second text with the same request key.
 - A dialog with a text asks before it closes. A refused undo stays open, with the comment and the differences.
 - An answer that is older than the one in view is dropped. An answer that is only not the newest is used: with a slow server and many events there is always a newer request.
 
@@ -167,10 +183,10 @@ img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; fo
 | Command in `ui/` | It does |
 |---|---|
 | `npm run dev` | Dev server. It sends `/api` to port 4748 |
-| open `?mock` | The interface with made-up data. Also `?mock=empty`, `large` (5000 items), `error`, `offline`, `denied`, `reader`, `rival` (an agent saves the page just before you) and `still` (no live events) |
+| open `?mock` | The interface with made-up data. Also `?mock=empty`, `large` (5000 items), `error`, `busy`, `offline`, `denied`, `reader`, `rival` (an agent saves the page just before you) and `still` (no live events) |
 | `npm run check`, `npm test` | Types, tests |
 | `npm run build` | The build in `dist/`. The mock is not in it |
-| `npm run flows` | Does each important action in a real browser: save, pin, correct, edit against a newer revision, approve, take back, keys, settings, graph by keyboard |
+| `npm run flows` | Does each important action in a real browser: save, pin, correct, edit against a newer revision, approve, take back, delete, keys, settings, graph by keyboard |
 | `npm run real` | Starts the real server (`target/debug/monumentum-server`, or `MONUMENTUM_BIN`) on an empty and on a filled temporary memory, does what needs real rules (conflicts, old proposals, many keys), and takes pictures of all views |
 | `npm run shots -- graph` | Pictures of the views with this name in `test-results/shots/`, with a check for errors and for a page that is too wide |
 

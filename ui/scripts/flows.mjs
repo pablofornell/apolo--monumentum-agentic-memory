@@ -154,6 +154,256 @@ const FLOWS = {
     await p.keyboard.press("Enter");
     await expect(p).toHaveURL(/#\/(journal|knowledge)\//);
   },
+  async "delete an entry for ever"(p) {
+    const e = await p.evaluate(() => {
+      const { db } = mock;
+      const { id, title } = db.entries.find((x) => x.title === "The NAS runs its own jobs at 03:00");
+      localStorage.setItem(`monumentum.draft.new from ${id}`, "{}");
+      localStorage.setItem("monumentum.draft.new", "{}");
+      return { id, title };
+    });
+    await visit(p, `#/journal/${e.id}?state=all`);
+    const dialog = p.locator("dialog[open].dialog");
+    const ask = async () => { await button(p, "More actions").click(); await p.locator(".menu-item", { hasText: "Delete for ever" }).click(); };
+    await ask();
+    await expect(dialog).toContainText("Nothing brings it back");
+    await expect(dialog.locator(".removal-list a")).toHaveCount(1);
+    await expect(button(dialog, "Cancel")).toBeFocused();
+    // The keys that end a dialog do not delete.
+    for (const key of ["Enter", "Escape", "Control+Enter"]) {
+      if (!(await dialog.count())) await ask();
+      await p.keyboard.press(key);
+      expect(await p.evaluate((id) => mock.db.entries.some((x) => x.id === id), e.id)).toBe(true);
+    }
+    // The milder way is one click away.
+    if (!(await dialog.count())) await ask();
+    await button(dialog, "Set an expiry date").click();
+    await expect(dialog).toContainText("Last day");
+    await p.keyboard.press("Escape");
+    // And now for ever. No view asks for the entry again.
+    await p.evaluate(() => ((mock.seen = []), (mock.delay = (path) => (mock.seen.push(path), 0))));
+    await ask();
+    await button(dialog, "Delete for ever").click();
+    await says(p, "The entry is deleted");
+    await expect(p.locator(".toast button", { hasText: "Undo" })).toHaveCount(0);
+    await expect(p).toHaveURL(/#\/journal\?state=all$/);
+    await expect(p.locator("#journal")).toBeFocused();
+    await p.waitForTimeout(700);
+    const seen = await p.evaluate((id) => mock.seen.filter((x) => x.includes(id)), e.id);
+    expect(seen).toEqual([`/entries/${e.id}`]);
+    expect(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("monumentum.draft")))).toEqual(["monumentum.draft.new"]);
+    // The page keeps only the id of its source, and the log has no title.
+    await visit(p, `#/knowledge/${await pageId(p, "backups/schedule")}`);
+    await expect(p.locator(".links li", { hasText: "deleted" })).toContainText(e.id);
+    await expect(p.locator(".links li a", { hasText: e.id })).toHaveCount(0);
+    await visit(p, "#/home");
+    await expect(p.locator(".live .activity", { hasText: "deleted an entry" }).first()).toContainText(e.id);
+  },
+  async "delete a page for ever, also beside the graph"(p) {
+    const id = await pageId(p, "http/errors");
+    await visit(p, `#/knowledge/${id}?edit=1`);
+    await p.getByLabel("Title", { exact: true }).fill("A title that nobody saved");
+    await p.waitForTimeout(600);
+    await visit(p, `#/knowledge/${id}`);
+    await button(p, "More actions").click();
+    await p.keyboard.press("End");
+    await p.keyboard.press("Enter");
+    const dialog = p.locator("dialog[open].dialog");
+    await expect(dialog).toContainText("have a link to it");
+    await button(dialog, "Retire the page").click();
+    await expect(dialog).toContainText("Replaced by");
+    await p.keyboard.press("Escape");
+    await button(p, "More actions").click();
+    await p.locator(".menu-item", { hasText: "Delete for ever" }).click();
+    await button(dialog, "Delete for ever").click();
+    await says(p, "The page is deleted");
+    await expect(p).toHaveURL(/#\/knowledge$/);
+    await expect(p.locator("#tree")).toBeFocused();
+    await expect(p.locator(".tree-row", { hasText: "Errors" })).toHaveCount(0);
+    expect(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("monumentum.draft")))).toEqual([]);
+    const next = await pageId(p, "http/pagination");
+    await visit(p, `#/graph/${next}`);
+    await button(p.locator(".graph-side"), "More actions").click();
+    await p.locator(".menu-item", { hasText: "Delete for ever" }).click();
+    await button(dialog, "Delete for ever").click();
+    await says(p, "The page is deleted");
+    await expect(p).toHaveURL(/#\/graph$/);
+    await expect(p.locator(".graph-side")).toHaveCount(0);
+    await expect(p.locator(".graph-over")).toBeFocused();
+  },
+  async "delete a workspace for ever"(p) {
+    await p.evaluate(() => { localStorage.setItem("monumentum.draft.new", JSON.stringify({ workspace: "lumen-web" })); localStorage.setItem("monumentum.draft.new at a/b", JSON.stringify({ workspace: "atlas-api" })); });
+    await p.locator(".rail-workspace").click();
+    await p.locator(".menu-item", { hasText: "lumen-web" }).click();
+    await visit(p, "#/settings/shared");
+    await expect(p.locator(".lifetimes")).toBeVisible();
+    await expect(button(p, "Delete the workspace")).toHaveCount(0);
+    await visit(p, "#/settings/lumen-web");
+    await button(p, "Delete the workspace").click();
+    const dialog = p.locator("dialog[open].dialog");
+    const name = dialog.getByLabel("Type the name to confirm");
+    const counts = await p.evaluate(() => [mock.db.entries.filter((e) => e.workspace === "lumen-web").length, mock.db.pages.filter((x) => x.workspace === "lumen-web" && x.status !== "deprecated").length]);
+    await expect(dialog).toContainText(`${counts[0]} entries, ${counts[1]} pages`);
+    await expect(name).toBeFocused();
+    await expect(dialog).toContainText("The name is lumen-web");
+    await name.fill("lumen");
+    await expect(button(dialog, "Delete for ever")).toBeDisabled();
+    await p.keyboard.press("Enter");
+    expect(await p.evaluate(() => mock.db.workspaces.some((w) => w.name === "lumen-web"))).toBe(true);
+    await name.fill("lumen-web");
+    await p.evaluate(() => ((mock.seen = []), (mock.delay = (path) => (mock.seen.push(path), 0))));
+    await p.keyboard.press("Enter");
+    await says(p, "You see all workspaces now");
+    await expect(p.locator(".toast")).toHaveCount(1);
+    await expect(p.locator(".rail-workspace")).toContainText("All workspaces");
+    await expect(p.locator(".workspace-list li", { hasText: "lumen-web" })).toHaveCount(0);
+    await expect(p.locator(".workspace-list [aria-current]")).toBeFocused();
+    for (const v of ["home", "journal", "knowledge", "review", "sessions", "health"]) { await visit(p, `#/${v}`); await expect(p.locator(".failure")).toHaveCount(0); }
+    expect(await p.evaluate(() => mock.seen.filter((x) => x.includes("lumen-web")))).toEqual(["/workspaces/lumen-web"]);
+    expect(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("monumentum.draft")))).toEqual(["monumentum.draft.new at a/b"]);
+  },
+  async "somebody else deletes what is in view"(p) {
+    const gone = (x) => p.evaluate((q) => {
+      const { db } = mock;
+      if (q.id) db.entries = db.entries.filter((e) => e.id !== q.id);
+      else for (const k of ["entries", "pages", "links", "changes", "sessions", "activity"]) db[k] = db[k].filter((e) => e.workspace !== q.workspace);
+      if (!q.id) db.workspaces = db.workspaces.filter((w) => w.name !== q.workspace);
+      mock.act({ workspace: q.workspace, action: "delete", actor: "ben", items: q.id ? [q.id] : [] });
+    }, x);
+    const e = await p.evaluate(() => { const x = mock.db.entries.find((y) => y.title === "A pool of 100 is slower than a pool of 17"); return { id: x.id, workspace: x.workspace, content: x.content }; });
+    await visit(p, `#/journal/${e.id}`);
+    await expect(p.locator(".reader .prose")).toBeVisible();
+    await gone({ id: e.id, workspace: e.workspace });
+    await expect(p.locator(".split-detail .failure")).toContainText(`There is no entry ${e.id}`);
+    await expect(p.locator(".reader")).toHaveCount(0);
+    // A page that is open in the editor: the text stays.
+    const id = await pageId(p, "http/rate-limits");
+    await visit(p, `#/knowledge/${id}?edit=1`);
+    await p.locator(".cm-content").click();
+    await p.keyboard.type("My own words. ");
+    await p.evaluate((x) => { mock.db.pages = mock.db.pages.filter((y) => y.id !== x); mock.act({ workspace: "atlas-api", action: "delete", actor: "ben", items: [x] }); }, id);
+    await expect(p.locator(".notice.alert")).toContainText("Somebody deleted this page");
+    await expect(p.locator(".cm-content")).toContainText("My own words.");
+    await visit(p, "#/home");
+    await p.locator(".rail-workspace").click();
+    await p.locator(".menu-item", { hasText: "harbor-infra" }).click();
+    await gone({ workspace: "harbor-infra" });
+    await says(p, "The workspace harbor-infra was deleted");
+    await expect(p.locator(".rail-workspace")).toContainText("All workspaces");
+    await expect(p.locator(".live")).toContainText("deleted the workspace harbor-infra");
+  },
+  async "a page with a corrected source, and the two ways to end it"(p) {
+    const id = await pageId(p, "backups/schedule");
+    await visit(p, "#/knowledge");
+    await expect(p.locator(".tree-row", { hasText: "outdated" })).toHaveCount(1);
+    await visit(p, `#/knowledge/${id}`);
+    const notice = p.locator(".outdated");
+    await expect(notice).toContainText("A person corrected a source of this page");
+    await expect(notice).toContainText("The NAS starts its own jobs at 04:00");
+    await expect(p.locator(".links li", { hasText: "The NAS runs its own jobs" })).toContainText("corrected");
+    await button(notice, "Edit with the correction").click();
+    await expect(p.locator(".page-sources")).toContainText("The NAS starts its own jobs at 04:00");
+    await p.locator(".cm-content").click();
+    await p.keyboard.type("The NAS starts at 04:00. ");
+    await button(p, "Save").click();
+    await expect(p.locator(".reader .prose")).toContainText("The NAS starts at 04:00.");
+    await expect(notice).toHaveCount(0);
+    await expect(p.locator(".tree-row .tag")).toHaveCount(0);
+    // A person corrects the correction. The page knows only the old one, and it is verified: verify it once more.
+    await p.evaluate((x) => {
+      const { db } = mock;
+      const c = db.entries.find((e) => e.title === "The NAS starts its own jobs at 04:00");
+      Object.assign(c, { revision: 2, updated_at: Date.now() });
+      Object.assign(db.pages.find((y) => y.id === x), { verified_by: "ana", verified_at: Date.now() - 1000 });
+      mock.act({ workspace: c.workspace, action: "revise", items: [c.id] });
+    }, id);
+    await expect(notice).toBeVisible();
+    await button(notice, "The page is right").click();
+    await says(p, "The notice is gone");
+    await expect(notice).toHaveCount(0);
+  },
+  async "a change with a deleted part has no way back"(p) {
+    await visit(p, "#/review?state=all");
+    const row = p.locator(".entry-row", { hasText: "Write down how to reach" });
+    await expect(row).toContainText("a part was deleted");
+    await row.click();
+    await expect(p.locator(".erased")).toContainText("nobody can take it back");
+    await expect(button(p, "Take it back")).toHaveCount(0);
+    await expect(p.locator(".operations")).toContainText("Nothing of it is left to show");
+    // A change with a rest: delete one of three entries.
+    await p.locator(".entry-row", { hasText: "Take three finished steps" }).click();
+    await expect(p.locator(".operations")).toContainText("3 entries");
+    await button(p, "Take it back").waitFor();
+    await p.locator(".operations .item-link").first().click();
+    await button(p, "More actions").click();
+    await p.locator(".menu-item", { hasText: "Delete for ever" }).click();
+    await button(p.locator("dialog[open].dialog"), "Delete for ever").click();
+    await says(p, "The entry is deleted");
+    await visit(p, "#/review?state=all");
+    await p.locator(".entry-row", { hasText: "Take three finished steps" }).click();
+    await expect(p.locator(".operations")).toContainText("2 entries");
+    await expect(button(p, "Take it back")).toHaveCount(0);
+  },
+  async "a busy server: each place can try again"(p) {
+    const again = () => button(p.locator(".failure"), "Try again").click();
+    const busy = (n) => p.evaluate((x) => void (mock.busy = x), n);
+    const e = await p.evaluate(() => mock.db.entries.find((x) => x.title === "Use 17 connections for each replica").id);
+    const page = await pageId(p, "http/rate-limits");
+    for (const [hash, there] of [["#/journal", ".entry-row"], [`#/journal/${e}`, ".reader .prose"], ["#/review?state=all", ".entry-row"], ["#/sessions", ".entry-row"], ["#/health", ".health-index"], ["#/search?q=pool", ".hit"], [`#/knowledge/${page}?edit=1`, ".page-editor .cm-content"]]) {
+      await visit(p, "#/settings");
+      await busy(hash.includes("/e_") ? 2 : 1);
+      await visit(p, hash);
+      await expect(p.locator(".failure").first()).toContainText("Send the same call again");
+      await busy(0);
+      while (await p.locator(".failure").count()) { await again(); await p.waitForTimeout(150); }
+      await expect(p.locator(there).first()).toBeVisible();
+    }
+    // A form keeps its text, and a second try works. A delete too.
+    await p.keyboard.press("Escape");
+    await visit(p, `#/journal/${e}`);
+    await button(p, "More actions").click();
+    await p.locator(".menu-item", { hasText: "Delete for ever" }).click();
+    await busy(1);
+    const dialog = p.locator("dialog[open].dialog");
+    await button(dialog, "Delete for ever").click();
+    await expect(dialog.locator(".form-error")).toContainText("Send the same call again");
+    await button(dialog, "Delete for ever").click();
+    await says(p, "The entry is deleted");
+  },
+  async "a text that changed after a failed try is saved too"(p) {
+    await p.keyboard.press("n");
+    await p.getByLabel("Title").fill("First try");
+    await p.getByLabel("Text", { exact: true }).fill("One");
+    // The server saves it, but its answer does not arrive.
+    await p.evaluate(() => (mock.delay = (path) => { if (path === "/entries") { mock.delay = undefined; throw new TypeError("Failed to fetch"); } return 0; }));
+    await button(p, "Save").click();
+    await expect(p.locator(".form-error")).toBeVisible();
+    await button(p, "Save").click();
+    await says(p, "It was saved before");
+    await p.keyboard.press("n");
+    await p.getByLabel("Title").fill("Second try");
+    await p.getByLabel("Text", { exact: true }).fill("One");
+    await p.evaluate(() => (mock.delay = (path) => { if (path === "/entries") { mock.delay = undefined; throw new TypeError("Failed to fetch"); } return 0; }));
+    await button(p, "Save").click();
+    await expect(p.locator(".form-error")).toBeVisible();
+    await p.getByLabel("Text", { exact: true }).fill("Two");
+    await button(p, "Save").click();
+    await expect(p.locator("dialog[open]")).toHaveCount(0);
+    expect(await p.evaluate(() => mock.db.entries.filter((e) => e.title === "Second try").map((e) => e.content))).toEqual(["One", "Two"]);
+  },
+  async "a reader has no delete"(p) {
+    await visit(p, "#/settings/atlas-api");
+    await expect(p.locator(".lifetimes")).toBeVisible();
+    await expect(button(p, "Delete the workspace")).toHaveCount(0);
+    for (const hash of ["#/journal", "#/knowledge"]) {
+      await visit(p, hash);
+      await p.locator(".entry-row, .page-list a").first().click();
+      await button(p, "More actions").click();
+      await expect(p.locator(".menu-item", { hasText: "graph" })).toBeVisible();
+      await expect(p.locator(".menu-item", { hasText: "Delete" })).toHaveCount(0);
+      await p.keyboard.press("Escape");
+    }
+  },
   async "a wrong key"(p) {
     await expect(p.locator(".door-error")).toContainText("not correct");
   },
@@ -255,7 +505,7 @@ const FLOWS = {
         { op: "update_page", address: page.address, base_revision: page.revision, type: "reference", title: "Limits, renamed", status: "draft", add_sources: ["https://example.org/added"], remove_sources: ["https://example.org/removed"] },
         { op: "retire_page", address: "build/ci", base_revision: 1, replaced_by: "database/migrations" },
         { op: "link", from: "new/page", to: "build/ci", kind: "contradicts" },
-        { op: "skip", entry: a.id, reason: "It is only a test" },
+        { op: "skip", entries: [a.id], reason: "It is only a test" },
       ];
       db.changes.unshift({ ...db.changes.find((c) => c.state === "held"), id: "c_everything", note: "All kinds", operations, fingerprint: "f1", diffs: [{ address: "new/page", before: null, after: { title: "A new title", body: "New text", status: "draft" } }, { address: page.address, before: side, after: { ...side, title: "Limits, renamed", status: "draft" } }] });
       return "c_everything";
@@ -456,7 +706,7 @@ const FLOWS = {
   },
 };
 /** What a flow needs before the page starts. */
-const MODES = { "edit a page, while": "rival", "approve a proposal about an old text": "rival", "a wrong key": "denied", "large:": "large" };
+const MODES = { "edit a page, while": "rival", "approve a proposal about an old text": "rival", "a wrong key": "denied", "a reader has": "reader", "large:": "large" };
 const BEFORE = {
   "events that connect late": () => (globalThis.mock = { failEvents: 3 }),
   "desktop:": () => {

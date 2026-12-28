@@ -8,7 +8,7 @@ import { ago, dateTime } from "../lib/time";
 import { count } from "../lib/text";
 import { type TreeRow, treeRows } from "../lib/tree";
 import { api, can, go, index, inView, now, route, workspace } from "../state/app";
-import { change, failed, togglePin, toggleProtected, toggleVerified } from "../state/actions";
+import { change, failed, togglePin, toggleProtected, toggleVerified, verifyAgain } from "../state/actions";
 import { useQuery } from "../state/query";
 import { Button, CopyButton, Empty, Field, IconButton, Load, Section, Select } from "../ui/controls";
 import { openDialog } from "../ui/Dialog";
@@ -20,9 +20,10 @@ import { Markdown } from "../ui/Markdown";
 import { openMenu } from "../ui/Menu";
 import { toast } from "../ui/Toasts";
 import { Virtual } from "../ui/Virtual";
-import { Corrections, Usefulness } from "./EntryView";
+import { Correction, Corrections, Usefulness } from "./EntryView";
 import { correct, FormDialog } from "./forms";
 import { PageEditor } from "./PageEditor";
+import { deletePage } from "./remove";
 
 export default function Knowledge() {
   const q = useQuery(() => workspace() ?? "*", () => api().pages({ workspace: inView() }), { keep: true, remember: "pages" });
@@ -45,7 +46,7 @@ export default function Knowledge() {
           {/* Keyed: a new page from an entry and a new page at an address are two texts. */}
           {(p) => (
             <Show when={edit() && `edit ${p === "new" ? `${route().params.from ?? ""} ${route().params.address ?? ""}` : ""}`} keyed fallback={<PageView id={p} onClose={() => go("knowledge")} />}>
-              {(_) => <PageEditor id={p === "new" ? null : p} address={route().params.address} from={route().params.from} />}
+              {(_) => <PageEditor id={p === "new" ? null : p} address={route().params.address} from={route().params.from} cite={route().params.cite} />}
             </Show>
           )}
         </Show>
@@ -69,7 +70,7 @@ function Overview(props: { pages: PageRow[] }) {
               <ul class="page-list">
                 <For each={g.list}>
                   {(p) => (
-                    <li><a href={`#/knowledge/${p.id}`}><Mark of={markOfPage(p)} /><span><b>{p.title}</b><small>{!workspace() && `${p.workspace} / `}{p.address}</small></span><small>{g.aside(p)}</small></a></li>
+                    <li><a href={`#/knowledge/${p.id}`}><Mark of={markOfPage(p)} /><span><b>{p.title}</b><small><Show when={p.outdated}><span class="tag alert">outdated</span> </Show>{!workspace() && `${p.workspace} / `}{p.address}</small></span><small>{g.aside(p)}</small></a></li>
                   )}
                 </For>
               </ul>
@@ -123,12 +124,13 @@ function Tree(props: { pages: PageRow[]; current: string | null }) {
             {(i) => (
               <Show when={rows()[i]}>
                 {(r) => (
-                  <div class="tree-row" classList={{ current: r().page?.id === props.current, area: !r().page, retired: r().page?.in_force === false }} style={{ "--depth": r().depth }} title={r().page?.address ?? r().name}>
+                  <div class="tree-row" classList={{ current: r().page?.id === props.current, area: !r().page, retired: r().page?.in_force === false }} style={{ "--depth": r().depth }} title={`${r().page?.address ?? r().name}${r().page?.outdated ? "\nA person corrected a source of this page" : ""}`}>
                     <Show when={r().children} fallback={<span class="tree-gap" />}>
                       <button type="button" tabindex="-1" class="tree-toggle" aria-label={r().open ? "Close" : "Open"} onClick={(e) => (e.stopPropagation(), toggle(r()))}><Icon name={r().open ? "down" : "right"} size={9} /></button>
                     </Show>
                     <Show when={r().page}>{(p) => <Mark of={markOfPage(p())} size={13} />}</Show>
                     <span class="tree-name">{r().page?.title ?? r().name}</span>
+                    <Show when={r().page?.outdated}><span class="tag alert">outdated</span></Show>
                     <Show when={!r().page && r().children}><span class="count">{r().children}</span></Show>
                   </div>
                 )}
@@ -141,12 +143,44 @@ function Tree(props: { pages: PageRow[]; current: string | null }) {
   );
 }
 
-const SOURCE_STATE: Record<PageSource["state"], string> = { ok: "", revised: "changed since", superseded: "replaced", expired: "expired" };
+const SOURCE_STATE: Record<PageSource["state"], string> = { ok: "", revised: "changed since", superseded: "replaced", expired: "expired", corrected: "corrected", deleted: "deleted" };
+const sourceTip = (s: PageSource) =>
+  ({
+    revised: `The page used revision ${s.entry_revision}. The present one is ${s.current_revision}.`,
+    corrected: "A person corrected it, and the page does not know that yet.",
+    deleted: "A person deleted this entry for ever. Only its id is left.",
+  } as Partial<Record<PageSource["state"], string>>)[s.state];
+function SourceLink(props: { s: PageSource }) {
+  const { s } = props;
+  if (s.state === "deleted") return <span class="item-link gone"><span>{s.ref}</span></span>;
+  if (s.kind === "entry") return <ItemLink id={s.ref} title={s.title} />;
+  return <a class="item-link" href={s.ref} target="_blank" rel="noopener noreferrer nofollow"><Icon name="external" size={12} /><span>{s.ref.replace(/^https?:\/\//, "")}</span></a>;
+}
 const LINK_NAME: Record<LinkKind, string> = { mentions: "mentions", depends_on: "depends on", part_of: "part of", supersedes: "replaces", contradicts: "contradicts", related: "related" };
 
 export function PageView(props: { id: string; peek?: boolean; onClose?(): void }) {
   const q = useQuery(() => props.id, () => api().page(props.id));
   return <Load q={q}>{(p) => <Page p={p()} peek={props.peek} onClose={props.onClose} />}</Load>;
+}
+
+/** A page that says what a person corrected in its source. Two things end it, and both are here. */
+function Outdated(props: { p: PageDetail }) {
+  const p = () => props.p;
+  const list = () => p().source_corrections;
+  return (
+    <aside class="corrections outdated" aria-labelledby="outdated">
+      <h2 id="outdated">A person corrected {list().length === 1 ? "a source" : "sources"} of this page</h2>
+      <p class="dim">The page can still say what was wrong. Agents see it with the correction, and later in a search.</p>
+      <For each={list()}>{(c) => <Correction c={c} about />}</For>
+      <Show when={can("curate", p().workspace)}>
+        <p class="dim">Change the page, with the correction as a source. Or verify the page, if its text is right.</p>
+        <div class="actions">
+          <Button icon="edit" onClick={() => go("knowledge", p().id, { edit: "1", cite: list().map((c) => c.id).join(" ") })}>Edit with the correction</Button>
+          <Button icon="verified" onClick={() => void verifyAgain(p())}>The page is right</Button>
+        </div>
+      </Show>
+    </aside>
+  );
 }
 
 function Page(props: { p: PageDetail; peek?: boolean; onClose?(): void }) {
@@ -179,6 +213,7 @@ function Page(props: { p: PageDetail; peek?: boolean; onClose?(): void }) {
         ] : []),
         { label: "Show in the graph", icon: "graph", run: () => go("graph", p().id) },
         { label: "Copy the link", icon: "copy", aside: `[[${p().address}]]`, run: () => void navigator.clipboard?.writeText(`[[${p().address}]]`) },
+        ...(curate() ? [null, { label: "Delete for ever", icon: "trash" as const, danger: true, run: () => deletePage(p(), () => retire(p())) }] : []),
       ],
       "More actions",
     );
@@ -205,7 +240,7 @@ function Page(props: { p: PageDetail; peek?: boolean; onClose?(): void }) {
           <div class="actions">
             <Show when={curate()}>
               <Show when={!props.peek && p().status !== "deprecated"}><Button icon="edit" onClick={() => go("knowledge", p().id, { edit: "1" })}>Edit</Button></Show>
-              <Button icon="verified" on={!!p().verified_by} tip={p().verified_by ? `${p().verified_by}, ${ago(p().verified_at!, now())}` : "You read it, and it is right"} onClick={() => toggleVerified(p())}>{p().verified_by ? "Verified" : "Verify"}</Button>
+              <Button icon="verified" on={!!p().verified_by} tip={p().verified_by ? `${p().verified_by}, ${ago(p().verified_at!, now())}` : "You read it, and it is right. Changes of agents then wait for you."} onClick={() => toggleVerified(p())}>{p().verified_by ? "Verified" : "Verify"}</Button>
               <Show when={!props.peek}>
                 <Button icon="shield" on={p().protected} tip="Changes of agents wait for a person" onClick={() => toggleProtected(p())}>{p().protected ? "Protected" : "Protect"}</Button>
                 <Button icon="pin" on={p().pinned} onClick={() => togglePin(p())}>{p().pinned ? "Pinned" : "Pin"}</Button>
@@ -214,6 +249,7 @@ function Page(props: { p: PageDetail; peek?: boolean; onClose?(): void }) {
             <button type="button" class="icon-button" aria-label="More actions" aria-haspopup="menu" data-tip="More actions" onClick={(e) => more(e.currentTarget)}><Icon name="more" /></button>
           </div>
         </header>
+        <Show when={p().source_corrections.length}><Outdated p={p()} /></Show>
         <Corrections list={p().corrections} />
         <Show
           when={rev()}
@@ -247,10 +283,8 @@ function Page(props: { p: PageDetail; peek?: boolean; onClose?(): void }) {
               <For each={p().sources}>
                 {(s) => (
                   <li data-state={s.state}>
-                    <Show when={s.kind === "entry"} fallback={<a class="item-link" href={s.ref} target="_blank" rel="noopener noreferrer nofollow"><Icon name="external" size={12} /><span>{s.ref.replace(/^https?:\/\//, "")}</span></a>}>
-                      <ItemLink id={s.ref} title={s.title} />
-                    </Show>
-                    <Show when={s.state !== "ok"}><span class="tag" classList={{ alert: s.state !== "expired" }} data-tip={s.state === "revised" ? `The page used revision ${s.entry_revision}. The present one is ${s.current_revision}.` : undefined}>{SOURCE_STATE[s.state]}</span></Show>
+                    <SourceLink s={s} />
+                    <Show when={s.state !== "ok"}><span class="tag" classList={{ alert: s.state !== "expired" && s.state !== "deleted" }} data-tip={sourceTip(s)}>{SOURCE_STATE[s.state]}</span></Show>
                   </li>
                 )}
               </For>

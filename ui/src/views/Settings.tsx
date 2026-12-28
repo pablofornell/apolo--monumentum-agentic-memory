@@ -14,6 +14,7 @@ import { Bar, Fact } from "../ui/Item";
 import { Dot } from "../ui/Mark";
 import { toast } from "../ui/Toasts";
 import { newWorkspace } from "./forms";
+import { deleteWorkspace } from "./remove";
 import { OPEN_TEXT, ServerForm } from "./ServerForm";
 
 const days = (d: number | null) => (d === null ? "no end" : count(d, "day"));
@@ -29,10 +30,12 @@ export default function Settings() {
           <div class="workspace-settings">
             <div class="workspace-list">
               <ul>
-                <For each={workspaces()}>
-                  {(w) => (
-                    <li><button type="button" aria-current={w.name === current()?.name ? "true" : undefined} onClick={() => go("settings", w.name, {}, { replace: true })}><b>{w.name}</b><small>{count(w.entries, "entry", "entries")} written, {count(w.pages, "page")}</small></button></li>
-                  )}
+                {/* By name: each read brings new objects, and the focus must stay on its button. */}
+                <For each={workspaces().map((w) => w.name)}>
+                  {(name) => {
+                    const w = () => workspaces().find((x) => x.name === name);
+                    return <li><button type="button" aria-current={name === current()?.name ? "true" : undefined} onClick={() => go("settings", name, {}, { replace: true })}><b>{name}</b><small>{count(w()?.entries ?? 0, "entry", "entries")} written, {count(w()?.pages ?? 0, "page")}</small></button></li>;
+                  }}
                 </For>
               </ul>
               <Show when={can("save")}><Button icon="plus" onClick={newWorkspace}>New workspace</Button></Show>
@@ -120,7 +123,7 @@ function WorkspaceForm(props: { w: Workspace }) {
         </div>
       </Show>
       <h4 class="label">How long an entry lives</h4>
-      <p class="hint">After this time without use, an entry is hidden from search. It is never deleted. The value also fades: that is the second column, and it is fixed.</p>
+      <p class="hint">After this time without use, an entry is hidden from search. Time never deletes it. The value also fades: that is the second column, and it is fixed.</p>
       <table class="table lifetimes">
         <thead><tr><th>Type</th><th>Worth half after</th><th>Lives for</th><th><span class="visually-hidden">Reset</span></th></tr></thead>
         <tbody>
@@ -146,6 +149,12 @@ function WorkspaceForm(props: { w: Workspace }) {
           </For>
         </tbody>
       </table>
+      <Show when={curate() && props.w.name !== "shared"}>
+        <div class="workspace-delete">
+          <p class="hint">For a project that nobody needs any more. All that is in the workspace goes, for ever.</p>
+          <Button icon="trash" onClick={() => deleteWorkspace(props.w)}>Delete the workspace</Button>
+        </div>
+      </Show>
     </div>
   );
 }

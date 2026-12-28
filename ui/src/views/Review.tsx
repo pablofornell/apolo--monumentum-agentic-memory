@@ -11,6 +11,7 @@ import { failed } from "../state/actions";
 import { usePaged, useQuery, useSelection } from "../state/query";
 import { Button, Empty, Failure, IconButton, Load, Loading, Segmented } from "../ui/controls";
 import { DiffCount, DiffView } from "../ui/DiffView";
+import { Icon } from "../ui/icons";
 import { Bar, ItemLink, Split, WithIds } from "../ui/Item";
 import { toast } from "../ui/Toasts";
 import { Virtual } from "../ui/Virtual";
@@ -24,7 +25,7 @@ const waiting = new Map<string, string>();
 const WHY: Record<string, string> = {
   protected: "The page is protected.",
   correction: "A person corrected this item. The change touches it.",
-  verified: "It retires or replaces something that a person wrote, verified or pinned.",
+  verified: "It changes a page that a person verified, or it retires or replaces something that a person wrote, verified or pinned.",
 };
 const why = (r: string) => WHY[r] ?? r;
 const STATE: Record<ChangeState, string> = { held: "waits", applied: "applied", rejected: "rejected", undone: "taken back" };
@@ -51,7 +52,7 @@ export default function Review() {
           </div>
           <div class="list-body">
             <Show when={list.total() !== null} fallback={<Show when={list.error()} fallback={<Loading />}>{(e) => <Failure error={e()} retry={list.retry} />}</Show>}>
-              <Show when={list.total()} fallback={<Empty title={tab() === "held" ? "Nothing waits for you" : "No changes yet"} action={tab() === "held" ? <Button onClick={() => setParams({ state: "all" })}>Show all changes</Button> : undefined}>{tab() === "held" ? "Agents change pages at once. Only a change of something that a person protected, corrected or verified waits here." : "A change creates, edits or links pages."}</Empty>}>
+              <Show when={list.total()} fallback={<Empty title={tab() === "held" ? "Nothing waits for you" : "No changes yet"} action={tab() === "held" ? <Button onClick={() => setParams({ state: "all" })}>Show all changes</Button> : undefined}>{tab() === "held" ? "Agents change pages at once. Only a change of something that a person protected, corrected, verified or pinned waits here." : "A change creates, edits or links pages."}</Empty>}>
                 <Virtual id="changes" label="Changes" count={list.total()!} height={54} active={at()} reset={list.key()} onRange={list.see} onActive={show}>
                   {(i) => <Show when={list.row(i)} fallback={<div class="row-wait" />}>{(c) => <ChangeRow c={c()} />}</Show>}
                 </Virtual>
@@ -76,7 +77,7 @@ function ChangeRow(props: { c: Change }) {
       <i class="change-sign" aria-hidden="true" />
       <div class="entry-text">
         <p>{c().note || "No note"}</p>
-        <small><span>{c().author}</span><Show when={!workspace()}><span>{c().workspace}</span></Show><span>{count(c().operations.length, "operation")}</span></small>
+        <small><span>{c().author}</span><Show when={!workspace()}><span>{c().workspace}</span></Show><span>{c().erased ? "a part was deleted" : count(c().operations.length, "operation")}</span></small>
       </div>
       <div class="entry-time"><span>{ago(c().created_at, now())}</span><small>{STATE[c().state]}</small></div>
     </div>
@@ -96,8 +97,21 @@ function OperationText(props: { o: Operation; ws: string; before: Side | null })
     case "link": return <>Link {page(o.from)} <i>{o.kind.replace("_", " ")}</i> {page(o.to)}</>;
     case "unlink": return <>Remove the link {page(o.from)} <i>{o.kind.replace("_", " ")}</i> {page(o.to)}</>;
     case "supersede": return <>Replace {<ItemLink id={o.entry} />} by {<ItemLink id={o.by} />}</>;
-    case "skip": return <>Do not make a page from {<ItemLink id={o.entry} />}<span class="dim"> · {o.reason}</span></>;
+    case "skip": return <Skipped o={o} />;
   }
+}
+/** One operation can take 500 entries out of the queue. */
+function Skipped(props: { o: Extract<Operation, { op: "skip" }> }) {
+  const [all, setAll] = createSignal(false);
+  const ids = () => props.o.entries;
+  const shown = () => (all() || ids().length <= 6 ? ids() : ids().slice(0, 5));
+  return (
+    <Show when={ids().length !== 1} fallback={<>Do not make a page from <ItemLink id={ids()[0]!} /><span class="dim"> · {props.o.reason}</span></>}>
+      Do not make a page from {count(ids().length, "entry", "entries")}<span class="dim"> · {props.o.reason}</span>
+      <For each={shown()}>{(id) => <span class="op-more"><ItemLink id={id} /></span>}</For>
+      <Show when={shown().length < ids().length}><span class="op-more"><button type="button" class="text-button" onClick={() => setAll(true)}>Show all {ids().length}</button></span></Show>
+    </Show>
+  );
 }
 
 function ChangeView(props: { id: string }) {
@@ -185,13 +199,14 @@ function Body(props: { c: ChangeDetail; reload(): Promise<void> }) {
           <Show when={c().state === "held"}>
             <ul class="held-why"><For each={c().held_because}>{(r) => <li>{why(r)}</li>}</For></ul>
           </Show>
+          <Show when={c().erased}><p class="erased"><Icon name="trash" size={13} />A person deleted a part of this change for ever{c().state === "applied" ? ", so nobody can take it back." : "."}</p></Show>
           <Show when={curate()}>
             <div class="actions">
               <Show when={c().state === "held" && problem()?.code !== "stale_revision"}>
                 <Button solid icon="check" disabled={busy()} onClick={() => void approve()}>Approve</Button>
                 <Button icon="close" disabled={busy()} onClick={reject}>Reject</Button>
               </Show>
-              <Show when={c().state === "applied"}><Button icon="undo" onClick={undo}>Take it back</Button></Show>
+              <Show when={c().state === "applied" && !c().erased}><Button icon="undo" onClick={undo}>Take it back</Button></Show>
             </div>
           </Show>
         </header>
@@ -199,7 +214,7 @@ function Body(props: { c: ChangeDetail; reload(): Promise<void> }) {
         <section class="operations">
           <h2 class="label">What it does</h2>
           {/* Keyed: a new version of the change is drawn again as a whole. */}
-          <Show when={c().fingerprint} keyed>{(_) => <ul><For each={c().operations}>{(o) => <li><span><OperationText o={o} ws={c().workspace} before={"address" in o ? (c().diffs.find((d) => d.address === o.address)?.before ?? null) : null} /></span></li>}</For></ul>}</Show>
+          <Show when={`${c().fingerprint} ${c().operations.length}`} keyed>{(_) => <ul><For each={c().operations} fallback={<li class="dim">Nothing of it is left to show.</li>}>{(o) => <li><span><OperationText o={o} ws={c().workspace} before={"address" in o ? (c().diffs.find((d) => d.address === o.address)?.before ?? null) : null} /></span></li>}</For></ul>}</Show>
         </section>
         <For each={c().diffs}>
           {(d) => (

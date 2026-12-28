@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { createStore } from "solid-js/store";
 import { ApiError } from "../api/client";
 import { type EntryDetail, type Operation, PAGE_TYPES, type PageDetail, type PageStatus } from "../api/types";
+import { draftKey as keyFor } from "../lib/drafts";
 import { isAddress, toAddress } from "../lib/links";
 import { type Fields, fieldsOf, merge, sameFields } from "../lib/merge";
 import { plainTitle } from "../lib/markdown-text";
@@ -38,13 +39,9 @@ interface Draft extends Text {
 type Saved = Draft & { start: Text };
 const sameText = (a: Text, b: Text) => sameFields(a, b) && a.workspace === b.workspace && a.address === b.address && a.note === b.note;
 const textOf = (p: PageDetail): Text => ({ ...fieldsOf(p), workspace: p.workspace, address: p.address, note: "" });
-/** Each server has its own drafts, and so has each entry or address that a new page is made from. */
-const keyOf = (o: { id: string | null; from?: string; address?: string }) => {
-  const server = remote() ?? pageBase;
-  return `monumentum.draft.${server ? `${server} ` : ""}${o.id ?? (o.from ? `new from ${o.from}` : o.address ? `new at ${o.address}` : "new")}`;
-};
+const keyOf = (o: { id: string | null; from?: string; address?: string }) => keyFor(remote() ?? pageBase, o);
 
-export function PageEditor(props: { id: string | null; address?: string; from?: string }) {
+export function PageEditor(props: { id: string | null; address?: string; from?: string; /** Corrections that become sources, with a space between them. */ cite?: string }) {
   const [draft, setDraft] = createStore<Draft>({ workspace: homeWorkspace(), address: "", title: "", type: "guide", status: "stable", body: "", note: "", sources: [], base: 0, at: 0 });
   /** What the fields were when the person began, or when they last took over the newest revision. */
   const [start, setStart] = createSignal<Text>({ ...draft, sources: [] });
@@ -63,6 +60,7 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
   const [newSource, setNewSource] = createSignal("");
   // Fixed at the start: the last save of the draft can come after a change of the server.
   const draftKey = keyOf(props);
+  const cite = props.cite?.split(" ").filter((s) => /^e_[0-9a-z]{10}$/.test(s)) ?? [];
   let finished = false;
   let gone = false;
   let addressByHand = false;
@@ -85,7 +83,8 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
     return { address: props.address, title: last && last[0]!.toUpperCase() + last.slice(1) };
   }
 
-  onMount(async () => {
+  async function begin() {
+    setError(null);
     try {
       const saved = readJson<Saved>(draftKey);
       const has = typeof saved.body === "string" && Array.isArray(saved.sources);
@@ -99,6 +98,7 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
           restore();
           if (saved.base !== p.revision) (setStart(saved.start ?? textOf(p)), setTheirs(p));
         }
+        setDraft("sources", (l) => [...l, ...cite.filter((s) => !l.includes(s))]);
       } else {
         try {
           fill(await firstText());
@@ -114,7 +114,8 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
     } catch (e) {
       setError(e instanceof ApiError ? e : new ApiError("internal", String(e)));
     }
-  });
+  }
+  onMount(begin);
 
   let timer = 0;
   const keep = () => {
@@ -129,9 +130,10 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
 
   // Another person or agent changed the page while this text was open.
   const [moved, setMoved] = createSignal<PageDetail | null>(null);
+  const [deleted, setDeleted] = createSignal(false);
   createEffect(
     on(version, () => {
-      if (props.id && ready() && !theirs() && !finished) void api().page(props.id).then((p) => p.revision !== draft.base && !finished && setMoved(p), () => {});
+      if (props.id && ready() && !theirs() && !finished) void api().page(props.id).then((p) => p.revision !== draft.base && !finished && setMoved(p), (e) => e instanceof ApiError && e.code === "not_found" && setDeleted(true));
     }, { defer: true }),
   );
 
@@ -141,8 +143,11 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
     if (!isAddress(draft.address)) return "Use small letters, numbers and - . A / makes an area.";
     return index().byAddress.has(`${draft.workspace}:${draft.address}`) ? "A page has this address." : null;
   };
+  const cited = () => cite.filter((s) => draft.sources.includes(s));
   /** A note alone is not a change of the page. */
-  const changed = () => !sameFields(mine(), start());
+  const changed = () => !sameFields(mine(), start()) || renewed().length > 0;
+  /** A correction that is a source already, but in an old revision. To add it again takes the present one. */
+  const renewed = () => cited().filter((s) => start().sources.includes(s));
   const complete = () => !!draft.title.trim() && !!draft.body.trim() && isAddress(draft.address) && !addressError();
 
   async function save() {
@@ -153,7 +158,7 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
     const p = page();
     // Only what the person changed: all other fields can be of somebody else.
     const was = start();
-    const add = draft.sources.filter((s) => !was.sources.includes(s));
+    const add = [...draft.sources.filter((s) => !was.sources.includes(s)), ...renewed()];
     const remove = was.sources.filter((s) => !draft.sources.includes(s));
     const op: Operation = p
       ? {
@@ -242,7 +247,7 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
   };
 
   return (
-    <Show when={ready()} fallback={<Show when={error()} fallback={<Loading />}>{(e) => <Failure error={e()} />}</Show>}>
+    <Show when={ready()} fallback={<Show when={error()} fallback={<Loading />}>{(e) => <Failure error={e()} retry={() => void begin()} />}</Show>}>
       <div class="page-editor" onKeyDown={(e) => e.key === "s" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), void save())}>
         <header class="bar">
           <h1>{props.id ? "Edit" : "New page"}</h1>
@@ -255,7 +260,13 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
         <Show when={restored() && !theirs()}>
           <p class="notice">Your draft from {ago(restored(), now())} is here again. <button type="button" class="text-button" onClick={discard}>Discard it</button></p>
         </Show>
-        <Show when={moved() && !theirs()}>
+        <Show when={cited().length && !theirs() && !deleted()}>
+          <p class="notice">{cited().length === 1 ? "The correction is a source now." : "The corrections are sources now."} Change the text so that it agrees with {cited().length === 1 ? "it" : "them"}, then save. <For each={cited()}>{(id) => <ItemLink id={id} />}</For></p>
+        </Show>
+        <Show when={deleted()}>
+          <p class="notice alert">Somebody deleted this page. Your text is still here: copy it, if you need it in a new page.</p>
+        </Show>
+        <Show when={moved() && !theirs() && !deleted()}>
           <p class="notice alert">The page changed while you write. <button type="button" class="text-button" onClick={() => (setTheirs(moved()), setMoved(null))}>Compare</button></p>
         </Show>
         <Show

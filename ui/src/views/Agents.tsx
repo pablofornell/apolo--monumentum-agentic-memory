@@ -103,7 +103,7 @@ function newKey() {
           <div class="field"><span class="label">For</span><Segmented label="For" value={kind()} options={[{ value: "agent", label: "Agent" }, { value: "person", label: "Person" }]} onChange={setKind} /></div>
           <div class="field"><span class="label">Role</span><Select label="Role" value={role()} options={(["reader", "contributor", "curator"] as Role[]).map((r) => ({ value: r, label: r, hint: ROLE[r] }))} onChange={setRole} /></div>
         </div>
-        <Show when={kind() === "person"}><p class="hint">A person with the role curator can correct, approve and undo. Give it to people only.</p></Show>
+        <Show when={kind() === "person"}><p class="hint">A person with the role curator can correct, approve, undo and delete. Give it to people only.</p></Show>
         <div class="line"><span>All workspaces, also new ones</span><Switch label="All workspaces" on={all()} onChange={setAll} /></div>
         <Show when={!all()}>
           <div class="checks" role="group" aria-label="Workspaces">

@@ -20,7 +20,7 @@ const STATE = { in_force: "", expired: "expired", superseded: "replaced", retire
 const FACTORS: { key: keyof Hit["factors"]; name: string; top: number; what: string }[] = [
   { key: "relevance", name: "relevance", top: 1, what: "How well the words match" },
   { key: "decay", name: "decay", top: 1, what: "Time since the last use" },
-  { key: "confidence", name: "confidence", top: 1.5, what: "A page counts more than a note" },
+  { key: "confidence", name: "confidence", top: 1.5, what: "A page counts more than a note, and less when a person corrected a source of it" },
   { key: "usefulness", name: "usefulness", top: 2, what: "What agents reported" },
   { key: "pinned", name: "pinned", top: 1.5, what: "A pin counts 1.5" },
 ];
@@ -92,7 +92,7 @@ function HitRow(props: { h: Hit }) {
         <div>
           <h2>{plainTitle(h().title)}</h2>
           <p><Hits parts={marked(h().snippet)} /></p>
-          <small><span>{h().type}</span><span>{h().workspace}{h().address ? ` / ${h().address}` : ""}</span><Show when={fresh()}>{(f) => <span>{ago(f(), now())}</span>}</Show><Show when={STATE[h().state]}><span class="tag">{STATE[h().state]}</span></Show></small>
+          <small><span>{h().type}</span><span>{h().workspace}{h().address ? ` / ${h().address}` : ""}</span><Show when={fresh()}>{(f) => <span>{ago(f(), now())}</span>}</Show><Show when={STATE[h().state]}><span class="tag">{STATE[h().state]}</span></Show><Show when={h().kind === "page" && h().state === "in_force" && h().factors.confidence < 1}><span class="tag alert">outdated</span></Show></small>
         </div>
       </a>
       <dl class="factors" aria-label={`Score ${h().score.toFixed(2)}`}>
