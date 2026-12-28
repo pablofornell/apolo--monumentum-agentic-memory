@@ -1,0 +1,12 @@
+{
+  "name": "monumentum-sdk-check",
+  "private": true,
+  "type": "module",
+  "description": "One flow with the official TypeScript MCP client, as real agents use it",
+  "scripts": {
+    "test": "node flow.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0"
+  }
+}
