@@ -60,6 +60,7 @@ age_days, decay, usefulness, expires_on|null (the date that applies), expired, s
 ```
 Types: `step`, `attempt`, `summary`, `note`, `lesson`, `decision`, `fact`, `preference`, `correction`.
 `about` is the id of the item that a correction corrects. The correction is in the workspace of that item.
+It keeps the id when a person deletes the item, so the id can name nothing.
 
 ### Page (knowledge base)
 ```
@@ -112,7 +113,7 @@ in force (`conflict`).
 | Type | Half-life | Lifetime |
 |---|---:|---:|
 | step | 7 | 7 |
-| attempt | 14 | 14 |
+| attempt | 30 | 60 |
 | summary | 14 | 30 |
 | note | 30 | 30 |
 | lesson | 90 | 60 |
@@ -143,7 +144,14 @@ Weights: used `+0.5` for; shown and not used `+0.25` against; misleading `+1` ag
 A page in force is `outdated` while a source of it has a correction in force that the page does not know. The page knows a correction when it
 cites the present revision of the correction as a source, or when a person verified the page after the correction. The correction of an undo does not
 count, because the wrong text is already gone. An outdated page has the confidence 0.5. A search result, the context and `memory_read` name
-the correction, and it is in `stale_sources`.
+the correction, and it is in `stale_sources`. A source that was deleted counts too.
+
+Only a new text ends this for an agent. While the body is the same as before the correction (white space does not count), a change by an agent
+that cites the correction, removes the corrected source or moves the text to a new address is `invalid`, and so is a change that brings the old
+text back. A later correction that the change cites can bring an old text back. The body and the source can also come in two changes. If the page was written after the correction, nobody but a person can tell if its
+text is right: a change of the sources alone is then `held` (`correction`). This rule is not for a
+person: a change of a person, and an approval, say that the text is right. When a page of an applied change is still outdated, the receipt has a
+`note` that names the correction and tells how to end it.
 
 ### Compile queue
 `waiting`: in force, not cited by a page in force at its present revision, not skipped, not blocked, and the type is not `step`, `summary` or `correction`.
@@ -156,6 +164,8 @@ nearly everywhere. Without such a word the subject is `other`. `memory_upkeep` w
 Confidence: page 1.5, outdated page 0.5; correction, decision, fact, preference, lesson 1; note 0.8; attempt, summary 0.7; step 0.5. Pinned 1.5. Page decay is 1.
 Relevance is 0 to 1 and joins the part of the query words that match with the BM25 value relative to the best hit:
 `matched / words * (0.5 + 0.5 * bm25 / best)`.
+How rare a word is, is counted in the workspaces of the search. The index has one word list for each workspace, so a search does not get slower
+when other workspaces grow.
 Each hit returns `factors { relevance, decay, confidence, usefulness, pinned }`.
 Hidden items (expired, superseded, retired) are not in the result, but the result always has
 `hidden { expired, superseded, retired }`, the number that would match, and a `hint` that tells how to include them.
@@ -168,7 +178,10 @@ Search text is data: no search syntax of FTS5 can cause an error. Accents and ca
 Order: remove secrets → check the request key → find the topic → find the same text → write.
 - Secrets: known key formats, private key blocks, `Authorization` values, `password=`-like pairs, passwords in URLs, JWT, and `<private>…</private>`.
   Also sentences ("the password is …", "la contraseña es …", "la clave del wifi es …"), when the value looks like a password. A version, a date, a constant or a path
-  does not; after "clave" the sentence must name an access (wifi, router, user, …), or the value must mix cases and digits. The words for
+  does not; after "clave" the sentence must name an access (wifi, router, user, …), or the value must mix cases and digits. Without "is", the word after "password" goes
+  only when it mixes cases, a sign and a digit between letters (`Tr0mbon-Azul`), or is like `gatito99` and a user is named before it ("usuario admin y
+  contraseña …"); the same for "log in with admin/…". Commands: `curl -u user:…`, `mysql -p…`, `sshpass -p …`.
+  A password of normal words in a sentence ("the password is correct horse battery") looks like any other sentence and is not found. The words for
   "password" are known in English, Spanish, Catalan, Portuguese, German and French.
   They become `[redacted]`. This applies to **all** text that comes in, in all calls (also search text, summaries, page bodies, comments, the
   text of errors). The receipt tells how many were removed.
@@ -191,7 +204,7 @@ Order: remove secrets → check the request key → find the topic → find the 
 ### Changes
 Apply first, undo easily. A change of a person applies at once. A change of an agent is `held` only if it
 1. touches a protected page (`protected`);
-2. touches a page or an entry that has a correction in force about it (`correction`), or replaces a correction;
+2. touches a page or an entry that has a correction in force about it (`correction`), replaces a correction, or only cites a correction in a page that was written after it (see "Corrected sources");
 3. touches a page that a person verified (this or an older revision), retires a page that a person pinned, or replaces an entry that a person wrote,
    verified or pinned (`verified`). A person who takes the mark "verified" away ends this.
 
@@ -217,7 +230,8 @@ once correct, use an expiry date, `supersede` or `retire_page`.
   task of the session, which is its title), the comment of an undo that made it, and its part
   of each change (`operations`, `diffs`; the change is then `erased`). A held change with such a part becomes `rejected`. The space is overwritten in the files.
 - What stays: the text that other items took from it. Look at `cited_by` first. A page keeps the id of a deleted source, with the state `deleted`.
-  Corrections about the item stay, without `about`.
+  Corrections about the item stay, with its id in `about`, so the pages that cite it stay outdated. Only the correction of an undo loses the id,
+  if nobody else corrected the item.
 - A `skip` only loses the id of a deleted entry. The change stays as it is, with its fingerprint, and is `erased` only when no entry is left in it.
 - A page that was only proposed, in a change that is held or rejected, is no item, so it cannot be deleted alone. Its text goes with the workspace.
 - An entry that the deleted one replaced does not come back into use: what replaced the deleted one replaces it now, else it ends (`expires_at`).
@@ -337,11 +351,11 @@ that it sent, its error says that the call can be complete, and to repeat a save
 | Tool | Input |
 |---|---|
 | `memory_open` | `{ workspace, task?, purpose?: "work" \| "maintenance", budget? }` → the session id and the context |
-| `memory_search` | `{ session, query, workspace?, types? (types of items; "page" is all pages), include_hidden?, limit? (10, maximum 50) }`. An answer says when a limit was changed to its maximum. Without `workspace`: that of the session and `shared` |
+| `memory_search` | `{ session, query, workspace?, types? (types of items; "page" is all pages), include_hidden?, limit? (10, maximum 50), explain? }`. `explain` adds the factors to each score. An answer says when a limit was changed to its maximum. Without `workspace`: that of the session and `shared` |
 | `memory_read` | `{ session, items: string[] (maximum 20) }`: ids or page addresses. An address is a page in use, first of the workspace, then of `shared`. The first item is always given; what does not fit is named. `e_…@2` or `address@2` is the text of revision 2 |
 | `memory_save` | `{ session, type, title, content, topic?, request_key?, shared?: bool }` |
 | `memory_upkeep` | `{ session, mode: "compile" \| "sleep", limit? (20, maximum 100; with `brief` 200, maximum 500), brief?, subject? }` → the work, the guide and the map of the pages |
-| `memory_change` | `{ session, note, operations }` → the state, the reasons if it is held, and the new revisions |
+| `memory_change` | `{ session, note, operations }` → the state, the reasons if it is held, the new revisions, and a `note` if a page is still outdated |
 | `memory_close` | `{ session, summary, used?: string[], misleading?: [{ item, why }] }`. The summary becomes an entry of the type `summary` (not for a reader: then it is only in the session). `note` tells which ids did not count and why, and when a second close dropped a new summary |
 
 A tool that gets a closed session returns `wrong_state` with the hint to open a new one. Prompts: `compile` and `sleep`, each with the argument `workspace`.
@@ -355,7 +369,7 @@ monumentum mcp [--name N] [--role curator] [--workspace W]…        stdio, on t
 monumentum mcp --server URL                   stdio, as a bridge to a server; the key is in MONUMENTUM_KEY
 monumentum key add NAME [--role R] [--person] [--workspace W]… | key list | key remove ID
 monumentum search QUERY [--workspace W] [--json] | status [--json] | export DIR [--workspace W]
-monumentum delete ID… | --workspace W [--yes]    for ever. Without --yes it only shows what would go, and ends with 2
+monumentum delete ID… | --workspace W [--yes]    for ever. Without --yes it only shows what would go and stay, and ends with 2
 ```
 `--data DIR` works with each command. Exit codes: 0 done, 1 error, 2 wrong use. With `mcp`, stdout has only protocol messages.
 

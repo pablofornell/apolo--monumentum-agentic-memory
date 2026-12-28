@@ -29,7 +29,7 @@ fn a_step_disappears_after_its_lifetime_and_the_search_says_so() {
 fn each_type_has_its_lifetime() {
     let m = memory();
     let s = m.open("app");
-    let types = [("step", 7), ("attempt", 14), ("summary", 30), ("note", 30), ("lesson", 60)];
+    let types = [("step", 7), ("summary", 30), ("note", 30), ("attempt", 60), ("lesson", 60)];
     let forever = ["decision", "fact", "preference"];
     let ids: Vec<_> = types.iter().map(|(kind, days)| (m.save(&s, kind, kind, "Some text."), *days)).collect();
     let kept: Vec<_> = forever.iter().map(|kind| m.save(&s, kind, kind, "Some text.")).collect();

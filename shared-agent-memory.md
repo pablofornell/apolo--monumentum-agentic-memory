@@ -66,7 +66,7 @@ The central idea is that **time affects a memory in two separate ways**. Keep th
 | Entry type | Half-life (decay) | Lifetime (expiry) |
 | --- | ---: | ---: |
 | Step taken | 7 | 7 |
-| Failed attempt | 14 | 14 |
+| Failed attempt | 30 | 60 |
 | Session summary | 14 | 30 |
 | Note | 30 | 30 |
 | Lesson | 90 | 60 |

@@ -4,7 +4,7 @@ use crate::access::SHARED;
 use crate::clock::Clock;
 use crate::error::{Error, Result};
 use crate::model::{ActionKind, Actor, EntryType, List};
-use crate::similar;
+use crate::{search, similar};
 use rusqlite::functions::{Context, FunctionFlags};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, TransactionBehavior};
@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 /// How long a call waits for the write lock of a different process.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -90,6 +90,7 @@ fn create_schema(conn: &mut Connection) -> Result<()> {
     match tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
         0 => {
             tx.execute_batch(include_str!("schema.sql"))?;
+            tx.execute_batch(include_str!("index.sql"))?;
             tx.execute(
                 "INSERT INTO workspace(name, purpose, created_at)
                  VALUES (?1, 'Preferences and knowledge that apply to all workspaces.', now_ms())",
@@ -98,7 +99,7 @@ fn create_schema(conn: &mut Connection) -> Result<()> {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         SCHEMA_VERSION => {}
-        old @ (1 | 2) => {
+        old @ 1..SCHEMA_VERSION => {
             if old == 1 {
                 // It found repetitions with a comparison of words, and had request keys as text.
                 tx.execute_batch(
@@ -108,19 +109,31 @@ fn create_schema(conn: &mut Connection) -> Result<()> {
                      UPDATE receipt SET request_key = sha256(request_key);",
                 )?;
             }
-            // Version 2 found similar entries with the index of the search, and could not delete.
+            if old <= 2 {
+                // It found similar entries with the index of the search, and could not delete.
+                tx.execute_batch(
+                    "CREATE INDEX item_replaced ON item(superseded_by) WHERE superseded_by IS NOT NULL;
+                     CREATE TABLE trace (hash INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (hash, seq)) WITHOUT ROWID;
+                     INSERT OR IGNORE INTO trace(hash, seq)
+                       SELECT j.value, i.seq FROM item i, json_each(traces(i.workspace, i.title || ' ' || i.body)) j
+                       WHERE i.kind = 'entry';
+                     ALTER TABLE change ADD COLUMN erased INTEGER NOT NULL DEFAULT 0;
+                     ALTER TABLE receipt ADD COLUMN text TEXT;",
+                )?;
+            }
+            // Version 3 forgot what a correction was about when that was deleted, and had one list for each word of all
+            // workspaces.
             tx.execute_batch(
-                "CREATE INDEX item_replaced ON item(superseded_by) WHERE superseded_by IS NOT NULL;
-                 CREATE TABLE trace (hash INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (hash, seq)) WITHOUT ROWID;
-                 INSERT OR IGNORE INTO trace(hash, seq)
-                   SELECT j.value, i.seq FROM item i, json_each(traces(i.workspace, i.title || ' ' || i.body)) j
-                   WHERE i.kind = 'entry';
-                 ALTER TABLE change ADD COLUMN erased INTEGER NOT NULL DEFAULT 0;
-                 ALTER TABLE receipt ADD COLUMN text TEXT;
-                 CREATE TRIGGER item_deleted AFTER DELETE ON item BEGIN
-                   INSERT INTO fts(fts, rowid, title, name, body)
-                   VALUES ('delete', old.seq, old.title, old.name, old.body);
-                 END;",
+                "ALTER TABLE item ADD COLUMN about_gone TEXT;
+                 ALTER TABLE item ADD COLUMN target TEXT GENERATED ALWAYS AS (coalesce(about, about_gone)) VIRTUAL;
+                 CREATE INDEX item_target ON item(target) WHERE target IS NOT NULL;
+                 DROP TRIGGER IF EXISTS item_added; DROP TRIGGER IF EXISTS item_deleted;
+                 DROP TRIGGER IF EXISTS item_changed; DROP TABLE fts;",
+            )?;
+            tx.execute_batch(include_str!("index.sql"))?;
+            tx.execute_batch(
+                "INSERT INTO fts(rowid, title, name, body)
+                 SELECT seq, placed(workspace, title), placed(workspace, name), placed(workspace, body) FROM item;",
             )?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
@@ -163,6 +176,7 @@ fn add_functions(conn: &Connection, clock: Arc<dyn Clock>) -> Result<()> {
     conn.create_scalar_function("confidence", 2, pure, |ctx| {
         Ok(if ctx.get_raw(0).as_str()? == "page" { 1.5 } else { ctx.get::<EntryType>(1)?.clock().2 })
     })?;
+    search::add_functions(conn)?;
     // The next three are for the change from older versions of the schema.
     conn.create_scalar_function("same_key", 2, pure, |ctx| {
         Ok(similar::key(ctx.get_raw(0).as_str()?, ctx.get_raw(1).as_str()?))

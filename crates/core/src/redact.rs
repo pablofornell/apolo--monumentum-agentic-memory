@@ -106,8 +106,107 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         is_secret_sentence,
     ));
+    // The password in a command: `curl -u user:…`, `mysql -p…`. A `\` at the end of a line continues the command, and
+    // `|`, `;` and `&` end it. The first and the last option of the command are found.
+    let inside = r#"(?:[^\n|;&"']|\\\r?\n|"[^"\n]*"|'[^'\n]*')*"#;
+    let user = r#"(?:\\?"[^\s:"\\]*:(?P<a>[^"\\\n]+)|'[^\s:']*:(?P<b>[^'\n]+)'|["']?[^\s:"'`]*["']?:(?:"(?P<c>[^"\n]+)"|'(?P<d>[^'\n]+)'|(?P<e>[^\s"'`]+)))"#;
+    for inside in [format!("{inside}?"), inside.to_string()] {
+        rules.push(rule(
+            &format!(r"\bcurl(?:\.exe)?{inside}[ \t\n](?:-[A-Za-z]*[uU][ \t=]*|--(?:proxy-)?user[ \t=]+){user}"),
+            |rest, m| {
+                let secret = secret_of(m);
+                let before = &m[0][..secret.start() - m.get_match().start()];
+                // `-u 1000:999` and `-u www-data:www-data` are the user and the group of a container.
+                let user = before.trim_end_matches([':', '"', '\'']);
+                let number = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+                let last = user.rsplit(|c: char| c.is_whitespace() || "=\"'u".contains(c)).next().unwrap_or_default();
+                let group = user.ends_with(secret.as_str()) || (number(last) && number(secret.as_str()));
+                !group && !is_example(secret.as_str(), rest)
+            },
+        ));
+    }
+    rules.push(rule(
+        &format!(
+            r#"(?:^|[\s;&|(`"'$]|bin/)(?:mysql(?:dump|admin|import|check|show|sh)?|mariadb(?:-(?:dump|admin|import|check|show))?)(?:\.exe)?(?:[ \t]{inside}?)?[ \t]-p(?:"(?P<a>[^"\n]+)"|'(?P<b>[^'\n]+)'|(?P<e>[^\s"'`|;&]+))"#
+        ),
+        is_command_password,
+    ));
+    rules.push(rule(r#"\bsshpass[ \t]+-p[ \t]*(?:"(?P<a>[^"\n]+)"|'(?P<b>[^'\n]+)'|(?P<e>[^\s"'`]+))"#, |rest, m| {
+        !is_example(secret_of(m).as_str(), rest)
+    }));
+    // Without "is" and without ":": "usuario admin y contraseña …", "user admin, password …".
+    let name = r"\b(?P<name>password|passwd|passphrase|passcode|pwd|contrase(?:ñ|n\u{303}?|ny)a|passwort|kennwort|senha|mot de passe|clave)";
+    let user = r"(?P<user>\b(?:usuario|usu[áa]rio|usuari|user(?:name)?|login|cuenta|account|utilisateur|benutzer)\b[ \t]*[:=]?[ \t]*(?P<who>[^\s,;]{1,64})[ \t]*[,;/]?[ \t]*(?:(?:y|e|i|and|con|with|und|mit|et|avec|la|su|the|its|com|a)[ \t]+){0,3})?";
+    rules.push(rule(&format!("(?i){user}{name}[ \\t]+{value}"), |rest, m| {
+        const NOT_A_USER: &str = " and con e has have in is o or s sin story table usa uses with without y ";
+        let has_user = m.name("who").is_some_and(|who| !listed(who.as_str(), NOT_A_USER));
+        // "Clave" is also the key of a server or of a file.
+        is_bare_password(secret_of(m).as_str(), rest, has_user && !m["name"].eq_ignore_ascii_case("clave"), has_user)
+    }));
+    // "entra con admin/…", "log in as root:…"
+    rules.push(rule(
+        r#"(?i)\b(?:entr(?:a|ar|o|as|e)|acced(?:e|er|es|o)|con[ée]ctate|conect(?:a|ar|o)|inici(?:a|ar|o) sesi[óo]n|autent[ií]ca(?:r|te)?|log(?:ged)?[ -]?in|sign(?:ed)?[ -]?in|connect|authenticate)[ \t]+(?:con|como|with|as|using)[ \t]+(?:(?:el|la|the)[ \t]+)?(?:(?:usuario|user|cuenta|account)[ \t]+)?["'`]?(?P<user>[\w.@+-]{1,64})[ \t]?[/:][ \t]?(?P<e>[^\s"'`]{1,200})"#,
+        |rest, m| {
+            const USERS: &str = " admin administrador administrator root ";
+            is_bare_password(&m["e"], rest, listed(&m["user"], USERS), true)
+        },
+    ));
     rules
 });
+
+/// What a manual writes in the place of a password: `password`, `your-password`, `API_TOKEN`, `$env:PASS`.
+fn is_example(value: &str, rest: &str) -> bool {
+    const EXAMPLES: &str = " api clave contraseña contrasena here key mi my mypassword pass passwd password pwd secret secreto the token tu \
+        user usuario xxx your yourpassword ";
+    is_placeholder(value, rest) || value.contains("$env:") || value.split(['-', '_']).all(|part| listed(part, EXAMPLES))
+}
+
+/// `mysql -p…`. `mysql` can also be the name of an image, a folder or a product in a sentence.
+fn is_command_password(rest: &str, found: &Captures) -> bool {
+    // `-p3306:3306`, and the options of `find`: `-print`, `-path`, `-perm`, `-prune`.
+    static OTHER: LazyLock<Regex> =
+        LazyLock::new(|| pattern(r"^(?:[\d.]+:[\d.:]+(?:/\w+)?|rint0?|rintf|ath|erm|rune|ort(?:=.*)?)$"));
+    static OPTION: LazyLock<Regex> = LazyLock::new(|| pattern(r"[ \t\n](?:-[uh]|--(?:user|host)\b)"));
+    let value = secret_of(found).as_str();
+    // `docker run mysql -p3306` is a port, and `mysql -pendiente` a sentence.
+    let sure = has_digit(value) && value.contains(|c: char| !c.is_ascii_digit());
+    (sure || OPTION.is_match(&found[0])) && !OTHER.is_match(value) && !is_example(value, rest)
+}
+
+/// A word directly after "password", or after the name of a user. Most such words are not secrets, and what is removed does
+/// not come back. So it must look like nothing else: capitals, small letters, a sign, and a digit between letters, as in
+/// `Tr0mbon-Azul`. With a user, `gatito99` is enough (`simple`), and the sign can be a `_` (`has_user`).
+fn is_bare_password(found: &str, rest: &str, simple: bool, has_user: bool) -> bool {
+    static SIMPLE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[a-z]{4,}\d{2,6}$"));
+    // `aws.s3Bucket`, a path, a call.
+    static CODE: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\w+(?:\.\w+)+$|[/(]|^[A-Z0-9]+(?:_[A-Z0-9]+)+$"));
+    // Names with a digit between letters, and types with a size. `s3Bucket` is one, `S3cret` is not.
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(
+            r"(?:^|[^A-Za-z0-9])(?:(?i:a11y|argon2|b2b|base32|base64|bcrypt|e2e|ec2|ed25519|i18n|ipv\d|k8s|l10n|md5|oauth2|p2p|pbkdf2|sha\d|utf\d|x509|x25519|n?(?:var)?char\d)|[sS]3(?:[^a-z]|$))",
+        )
+    });
+    let value = found.trim_matches(|c: char| "*_,;.:!?()[]{}<>\"'`&".contains(c));
+    if value.chars().count() < 8
+        || value.contains(char::is_whitespace)
+        || is_example(found, rest)
+        || is_type(value)
+        || is_prose(value)
+        || is_call_or_member(value, rest)
+        || CODE.is_match(value)
+        || NAME.is_match(value)
+    {
+        return false;
+    }
+    let marks: Vec<char> = value.chars().collect();
+    // `v2Items` is a version and a name.
+    let version = |c: &[char]| c[0] == 'v' && c[2].is_uppercase();
+    let inner =
+        marks.windows(3).any(|c| c[0].is_alphabetic() && c[1].is_ascii_digit() && c[2].is_alphabetic() && !version(c));
+    let mixed = value.contains(char::is_lowercase) && value.contains(char::is_uppercase);
+    let sign = value.contains(|c: char| c.is_ascii_punctuation() && c != '.' && (has_user || c != '_'));
+    (inner && mixed && sign) || (simple && SIMPLE.is_match(value))
+}
 
 fn has_digit(text: &str) -> bool {
     text.contains(|c: char| c.is_ascii_digit())
@@ -507,6 +606,38 @@ mod tests {
             ("Das Passwort ist Katze!2024".into(), "Katze"),
             ("le mot de passe est chaton99".into(), "chaton99"),
             ("a senha é gatinho99".into(), "gatinho99"),
+            ("usuario admin y contraseña Tr0mbon-Azul-99".into(), "Tr0mbon"),
+            ("la contraseña Tr0mbon-Azul-99 es la nueva".into(), "Tr0mbon"),
+            ("Usuario: admin, contraseña gatito99".into(), "gatito99"),
+            ("usuario admin y contraseña Tr0mbon_Azul_99".into(), "Tr0mbon"),
+            ("usuario admin y clave Tr0mbon-Azul-99".into(), "Tr0mbon"),
+            ("entra con admin/Tr0mbon_Azul_99".into(), "Tr0mbon"),
+            ("curl -u admin:'Tr0mbon-Azul-99' https://x.y".into(), "Tr0mbon"),
+            ("curl -u 'admin':\"Tr0mbon-Azul-99\" https://x.y".into(), "Tr0mbon"),
+            ("bash -c \"curl -u \\\"admin:Tr0mbon-Azul-99\\\" https://x.y\"".into(), "Tr0mbon"),
+            ("curl -U proxy:first-one -u admin:swordfish https://x.y".into(), "swordfish"),
+            ("curl -U proxy:swordfish -u admin:other-one https://x.y".into(), "swordfish"),
+            ("curl -u $U:$P -U proxy:swordfish https://x.y".into(), "swordfish"),
+            ("curl 'https://x.y/?a=1&b=2' -u admin:swordfish".into(), "swordfish"),
+            ("mysql -pTr0mbon-Azul-99 db".into(), "Tr0mbon"),
+            ("usuario admin y contraseña S3cret-Azul-99".into(), "S3cret"),
+            ("la contraseña S3gura-Azul-99 es la nueva".into(), "S3gura"),
+            ("entra con admin/S3gura-Azul-99".into(), "S3gura"),
+            ("mysqldump -pTr0mbon-Azul-99 app | gzip".into(), "Tr0mbon"),
+            ("entra con admin/Tr0mbon-Azul-99".into(), "Tr0mbon"),
+            ("Log in as root:gatito99.".into(), "gatito99"),
+            ("curl -u admin:Tr0mbon-Azul-99 https://x.y".into(), "Tr0mbon"),
+            ("curl -sSu 'admin:un secreto' https://x.y".into(), "un secreto"),
+            ("curl https://x.y --user \"admin:swordfish\"".into(), "swordfish"),
+            ("curl -X POST \\\n  --user=admin:swordfish \\\n  https://x.y".into(), "swordfish"),
+            ("curl -uadmin:swordfish https://x.y".into(), "swordfish"),
+            ("curl -u :swordfish https://x.y".into(), "swordfish"),
+            ("curl https://my-u:8080/ -u admin:swordfish".into(), "swordfish"),
+            ("mysql -u root -pTr0mbon-Azul-99 db".into(), "Tr0mbon"),
+            ("docker exec db mysqldump -uroot -p'un secreto' app > x.sql".into(), "un secreto"),
+            ("mysql -uroot -p123456 db".into(), "123456"),
+            ("/usr/bin/mariadb -h x -pswordfish".into(), "swordfish"),
+            ("sshpass -p swordfish ssh root@x".into(), "swordfish"),
         ] {
             let (clean, count) = text(&input);
             assert!(!clean.contains(secret), "{input:?} became {clean:?}");
@@ -598,6 +729,75 @@ mod tests {
             "The token is v2.1.0-beta-only",
             "the token is valid for 3600 seconds",
             "The private key is in ~/.ssh/id_ed25519",
+            "curl -u \"$USER:$PASS\" https://x.y",
+            "curl -u admin:${PASS} https://x.y",
+            "curl -u user:password https://x.y",
+            "curl -u user:your-password https://x.y",
+            "curl -u USERNAME:API_TOKEN https://x.y",
+            "curl -u \"$env:USER:$env:PASS\" https://x.y",
+            "curl --user-agent=Mozilla:5.0 https://x.y",
+            "curl -fsSL https://x.y/a.sh | docker run -i --rm -u 1000:1001 alpine sh",
+            "curl https://x.y && docker run --user 1000:1000 img",
+            "curl https://x.y; rsync -avu host:/srv/data ./",
+            "Install curl first, then run the container with -u www-data:www-data",
+            "mysql -p$env:DB_PASS app",
+            "El mysql viejo -pendiente de revisar- va lento",
+            "Migrar mysql a la 8 -primero en pruebas-",
+            "docker compose logs mysql | grep -protocol2",
+            "docker compose up mysql && cargo test -pcore2",
+            "El usuario deploy con clave RSA-4096",
+            "la cuenta usa clave ed25519-sk",
+            "usuario deploy con la clave deploy-key-2024",
+            "Guarda usuario y contraseña 1Password",
+            "Username and password 1Password item",
+            "the user's password PBKDF2WithHmacSHA256",
+            "account 42 with password sha512-crypt",
+            "user story: password reset-v2-flow",
+            "La clave `aws.s3Bucket` del YAML",
+            "la clave spec.k8sVersion no existe",
+            "falta la clave config.oauth2Client",
+            "conecta con postgres:16-alpine",
+            "connect with postgres/postgresql-16",
+            "the password OAuth2Client-Id field",
+            "la clave s3Bucket-Name del YAML",
+            "user id, password varchar255",
+            "usuario email y contraseña varchar255",
+            "la clave app-v2Enabled del YAML",
+            "la clave `feature-v2Checkout`",
+            "la clave cart:v2Items de Redis",
+            "docker run --rm --entrypoint curl -u 1000:999 img",
+            "Install curl, then run the container with --user 0:1000",
+            "curl -u user:PASSWORD_HERE https://x.y",
+            "curl -u admin:<password> https://x.y",
+            "curl -u admin https://x.y:8080/a",
+            "curl --user-agent Mozilla/5.0:x https://x.y",
+            "curl https://my-u:8080/x -o y",
+            "curl --url https://x.y:8080/x",
+            "docker run -u 1000:1000 curl",
+            "mysql -u root -p app",
+            "mysql -u root -p$MYSQL_PWD app",
+            "mysql -u root -p\"$MYSQL_PWD\" app",
+            "mysql -uroot -p<password> app",
+            "mysql -h db -P3306 --port 3306",
+            "docker run --name mysql -p3306:3306 mysql:8",
+            "docker run mysql -p3306",
+            "find /var/lib/mysql -print",
+            "find mysql -path x -print",
+            "The username and password are in 1Password",
+            "usuario y contraseña en el gestor",
+            "a user with a password longer than 12 characters",
+            "the password PostgreSQL-16 plugin",
+            "the password Pbkdf2PasswordEncoder of Spring",
+            "The user table has a password hash_sha256 column",
+            "the user sets a password with argon2id",
+            "la contraseña caduca a los 90 días",
+            "log in with github/oauth2",
+            "Log in with SAML/OAuth2.0",
+            "connect with PostgreSQL/libpq-5",
+            "connect as admin/panel",
+            "entra con ssh/ed25519",
+            "Conecta con localhost:5432",
+            "connect with 192.168.1.10:8080",
         ] {
             assert_eq!(text(input), (input.to_string(), 0));
         }
@@ -606,8 +806,22 @@ mod tests {
     #[test]
     fn the_time_does_not_explode() {
         text("The rules are ready.");
-        for part in ["clave:", "clave=ab&", "password:", "password is ", "password is \"", "la clave de la ", "a-b.c_d"]
-        {
+        for part in [
+            "clave:",
+            "clave=ab&",
+            "password:",
+            "password is ",
+            "password is \"",
+            "la clave de la ",
+            "a-b.c_d",
+            "curl -u a:$B ",
+            "curl -u ",
+            "mysql -p$A ",
+            "mysql ",
+            "user a password b ",
+            "user ",
+            "log in with a/b ",
+        ] {
             let long = part.repeat(40_000 / part.len());
             let start = std::time::Instant::now();
             text(&long);

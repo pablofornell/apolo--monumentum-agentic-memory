@@ -139,7 +139,7 @@ pub fn check(conn: &Connection, scope: &Option<String>) -> Result<Checked> {
     let rows = all(
         conn,
         "SELECT id, title, substr(title || ' ' || body, 1, ?2), length(title) + length(body), coalesce(same, ''),
-                workspace || ' ' || type || ' ' || coalesce(about, '')
+                workspace || ' ' || type || ' ' || coalesce(target, '')
          FROM memory
          WHERE in_force AND (?1 IS NULL OR workspace IN (SELECT value FROM json_each(?1))) ORDER BY seq",
         (scope, COMPARED as i64),

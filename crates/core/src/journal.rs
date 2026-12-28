@@ -33,7 +33,7 @@ pub fn from_row(row: &Row) -> rusqlite::Result<Entry> {
         verified_by: row.get("verified_by")?,
         verified_at: row.get("verified_at")?,
         superseded_by: row.get("superseded_by")?,
-        about: row.get("about")?,
+        about: row.get("target")?,
         repeats: row.get("repeats")?,
         credit: row.get("credit")?,
         doubt: row.get("doubt")?,
@@ -226,7 +226,7 @@ pub fn save(conn: &Connection, actor: &Actor, draft: &Draft, redacted: usize) ->
             run(
                 conn,
                 "UPDATE item SET type = ?2, title = ?3, body = ?4, author = ?5, author_kind = ?6, session = ?7,
-                   about = ?8, pinned = pinned OR ?9, revision = revision + 1, updated_at = now_ms(),
+                   about = ?8, about_gone = iif(?8 IS NULL, about_gone, NULL), pinned = pinned OR ?9, revision = revision + 1, updated_at = now_ms(),
                    fresh_from = now_ms(), verified_by = NULL, verified_at = NULL, skipped = NULL, same = ?10
                  WHERE id = ?1",
                 (

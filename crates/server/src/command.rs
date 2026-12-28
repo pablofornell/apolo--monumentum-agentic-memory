@@ -428,6 +428,17 @@ fn print_hits(result: &SearchResult) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The corrections about an item that goes.
+fn corrections_that_stay(corrections: &[Entry], cited: bool) -> Result<(), Failure> {
+    for correction in corrections.iter().filter(|correction| correction.in_force) {
+        say(format!("    The correction {} stays: {}", correction.id, correction.title))?;
+    }
+    if cited && corrections.iter().any(|correction| correction.in_force) {
+        say("    A page that does not know a correction stays marked as outdated.")?;
+    }
+    Ok(())
+}
+
 fn delete_command(engine: &Engine, ids: &[String], workspace: Option<&str>, yes: bool) -> Result<(), Failure> {
     let owner = Actor::owner();
     // All names are checked before the first one goes.
@@ -440,14 +451,17 @@ fn delete_command(engine: &Engine, ids: &[String], workspace: Option<&str>, yes:
     }
     for id in ids {
         if id.starts_with("p_") {
-            let page = engine.page(&owner, id)?.page;
+            let detail = engine.page(&owner, id)?;
+            let page = detail.page;
             say(format!("Page {id}  {}  {}  {}", page.workspace, page.address, page.title))?;
+            corrections_that_stay(&detail.corrections, false)?;
         } else {
             let detail = engine.entry(&owner, id)?;
             say(format!("Entry {id}  {}  {}", detail.entry.workspace, detail.entry.title))?;
-            for page in detail.cited_by {
+            for page in &detail.cited_by {
                 say(format!("    The page {} {} cites it, and can still have its text.", page.id, page.address))?;
             }
+            corrections_that_stay(&detail.corrections, !detail.cited_by.is_empty())?;
         }
     }
     if !yes {

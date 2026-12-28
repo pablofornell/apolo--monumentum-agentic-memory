@@ -125,6 +125,18 @@ fn a_save_does_not_depend_on_the_size_of_the_memory() {
     m.open("large");
     m.fill("large", (0..10_000).map(&mut text));
     let m = m.reopened_from_version_2(""); // `fill` does not make the traces.
+    let find = |workspace: &str| {
+        let s = m.open(workspace);
+        let start = Instant::now();
+        for _ in 0..10 {
+            let search = json!({ "session": s, "query": "the server cache of the falcon" });
+            m.engine.search(&agent("ada"), input(search)).unwrap();
+        }
+        start.elapsed() / 10
+    };
+    let (large, new) = (find("large"), find("empty"));
+    println!("search in 10000 entries: {large:?}, in a new workspace: {new:?}");
+    assert!(new < large / 4, "{large:?} {new:?}");
     let mut save = |workspace: &str| {
         let s = m.open(workspace);
         let start = Instant::now();

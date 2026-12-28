@@ -108,7 +108,7 @@ Each type has a half-life and a lifetime, in days. The value of an entry halves 
 | Type | Half-life | Lifetime |
 |---|---:|---:|
 | `step` | 7 | 7 |
-| `attempt` | 14 | 14 |
+| `attempt` | 30 | 60 |
 | `summary` | 14 | 30 |
 | `note` | 30 | 30 |
 | `lesson` | 90 | 60 |
@@ -122,7 +122,7 @@ An entry is a candidate when its usefulness is at least 1.5, it was used in at l
 
 An agent change applies at once and can be undone. It is held for a person when it touches a protected page, touches a page or entry that has a correction in force, touches a page that a person verified, or retires or replaces what a person verified or pinned. The next `memory_open` of an agent shows what waits and what a person rejected, with the comment.
 
-When an entry is corrected, each page that cites it is outdated: its score is halved, and an agent that reads it gets a warning with the correction. The page is good again when it cites the correction, or when a person verifies it. A page that an agent writes must have at least one source.
+When an entry is corrected, each page that cites it is outdated: its score is halved, and an agent that reads it gets a warning with the correction. The page is good again when it has a new text and cites the correction, or when a person verifies it. New sources alone are refused, and the warning stays when somebody deletes the corrected entry. A page that an agent writes must have at least one source.
 
 ## What a person does
 

@@ -57,7 +57,14 @@ pub fn item(conn: &Connection, actor: &Actor, id: &str, kind: ItemKind) -> Resul
     }
     run(conn, "UPDATE item SET superseded_by = ? WHERE superseded_by = ?", (&by, id))?;
     run(conn, "UPDATE revision SET superseded_by = ? WHERE superseded_by = ?", (&by, id))?;
-    run(conn, "UPDATE item SET about = NULL WHERE about = ?", [id])?;
+    // A page can still have the text that a person corrected, so the correction keeps the id. The correction of an undo
+    // does not: the wrong text went with the undo.
+    run(
+        conn,
+        "UPDATE item SET about = NULL,
+           about_gone = iif((SELECT corrected_count > 0 FROM item WHERE id = ?1), about, NULL) WHERE about = ?1",
+        [id],
+    )?;
 
     remove_from_changes(conn, actor, &item)?;
     // The title of an entry, and what was misleading in an item.

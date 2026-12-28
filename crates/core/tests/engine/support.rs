@@ -58,6 +58,7 @@ impl Memory {
         texts: impl IntoIterator<Item = (&'static str, String, String)>,
     ) -> Vec<String> {
         let mut conn = rusqlite::Connection::open(self.path()).unwrap();
+        monumentum_core::add_index_functions(&conn).unwrap();
         let tx = conn.transaction().unwrap();
         let mut ids = Vec::new();
         for (i, (kind, title, content)) in texts.into_iter().enumerate() {
@@ -82,20 +83,39 @@ impl Memory {
         ids
     }
 
-    /// Closes the memory, makes its file one of schema version 2, and opens it again.
-    pub fn reopened_from_version_2(self, more: &str) -> Self {
+    /// Closes the memory, makes its file one of schema version 3, and opens it again.
+    pub fn reopened_from_version_3(self, more: &str) -> Self {
         let Memory { engine, clock, dir } = self;
         drop(engine);
         let path = dir.path().join("memory.db");
         rusqlite::Connection::open(&path)
             .unwrap()
             .execute_batch(&format!(
-                "DROP INDEX item_replaced; DROP TABLE trace; DROP TRIGGER item_deleted;
-                 ALTER TABLE change DROP COLUMN erased; ALTER TABLE receipt DROP COLUMN text;
-                 PRAGMA user_version = 2; {more}"
+                "DROP TRIGGER item_added; DROP TRIGGER item_deleted; DROP TRIGGER item_changed; DROP TABLE fts;
+                 DROP INDEX item_target; ALTER TABLE item DROP COLUMN target; ALTER TABLE item DROP COLUMN about_gone;
+                 CREATE VIRTUAL TABLE fts USING fts5(
+                   title, name, body, content='item', content_rowid='seq', tokenize='unicode61 remove_diacritics 2');
+                 INSERT INTO fts(rowid, title, name, body) SELECT seq, title, name, body FROM item;
+                 CREATE TRIGGER item_added AFTER INSERT ON item BEGIN
+                   INSERT INTO fts(rowid, title, name, body) VALUES (new.seq, new.title, new.name, new.body);
+                 END;
+                 CREATE TRIGGER item_deleted AFTER DELETE ON item BEGIN
+                   INSERT INTO fts(fts, rowid, title, name, body)
+                   VALUES ('delete', old.seq, old.title, old.name, old.body);
+                 END;
+                 PRAGMA user_version = 3; {more}"
             ))
             .unwrap();
         Memory { engine: Engine::open(path, clock.clone()).unwrap(), clock, dir }
+    }
+
+    /// The same for schema version 2.
+    pub fn reopened_from_version_2(self, more: &str) -> Self {
+        self.reopened_from_version_3(&format!(
+            "DROP INDEX item_replaced; DROP TABLE trace; DROP TRIGGER item_deleted;
+             ALTER TABLE change DROP COLUMN erased; ALTER TABLE receipt DROP COLUMN text;
+             PRAGMA user_version = 2; {more}"
+        ))
     }
 
     /// The files of the memory that have this text in them.

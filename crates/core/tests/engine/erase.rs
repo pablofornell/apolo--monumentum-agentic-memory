@@ -38,11 +38,11 @@ fn a_deleted_entry_leaves_no_text_in_the_files() {
     m.engine.patch_entry(&person(), &other, input(json!({ "expires_at": null }))).unwrap();
     assert!(m.entry(&other).in_force);
     // The correction and the page stay. The page says that its source is gone.
-    assert_eq!(m.entry(&correction).about, None);
+    assert_eq!(m.entry(&correction).about, Some(id.clone()));
     let detail = m.engine.page(&person(), &page).unwrap();
     assert_eq!((detail.sources[0].state.as_str(), detail.page.in_force), ("deleted", true));
     let stale = m.engine.health(&person(), None).unwrap().stale_sources;
-    assert!(stale[0].detail.contains("was deleted"));
+    assert!(stale.iter().any(|finding| finding.detail.contains("was deleted")));
     m.change(&s, json!([{ "op": "update_page", "address": "a", "base_revision": 1, "body": "Two." }])).unwrap();
     // The change that used it cannot be undone. One that only cites it can.
     let change = m.engine.change_detail(&person(), &replace).unwrap();
@@ -175,4 +175,40 @@ fn a_skip_without_one_of_its_entries_can_be_undone_with_a_comment() {
     m.engine.undo(&person(), &skip, "Compile it.").unwrap();
     let entry = m.engine.entry(&person(), &b).unwrap();
     assert!(entry.entry.waiting && entry.corrections.len() == 1);
+}
+
+#[test]
+fn a_page_stays_marked_when_its_corrected_source_is_deleted() {
+    let m = memory();
+    let s = m.open("app");
+    let port = m.save(&s, "fact", "Falcon port", "The falcon port is 9000.");
+    let page = m.page(&s, "falcon", "The falcon port is 9000.", &port);
+    m.clock.advance_days(1);
+    let right = m.correct("app", "The falcon port is 9100.", Some(&port));
+    m.clock.advance_days(1);
+    m.engine.delete_entry(&person(), &port).unwrap();
+
+    let detail = m.engine.page(&person(), &page).unwrap();
+    assert!(detail.page.outdated && detail.source_corrections[0].id == right);
+    assert_eq!(detail.sources[0].state, "deleted");
+    assert_eq!(m.found("falcon port 9000"), [&*right, &*page]);
+    let about = format!("about {port} (deleted)");
+    assert!(m.context("app").contains(&about) && m.read(&s, &[&right]).unwrap().contains(&about));
+    let text = m.read(&s, &["falcon"]).unwrap();
+    assert!(text.contains(&format!("CORRECTION by a person about {port}, a source of {page}")), "{text}");
+    let stale = m.engine.health(&person(), None).unwrap().stale_sources;
+    assert!(stale.iter().any(|finding| finding.ids == [&*page, &*right]), "{stale:?}");
+    let edges = m.engine.graph(&person(), None).unwrap().edges;
+    assert!(edges.iter().all(|edge| edge.to != port), "a line needs its two ends");
+
+    // To take the deleted source away is not enough.
+    let update = |more: serde_json::Value| {
+        let mut update = json!({ "op": "update_page", "address": "falcon", "base_revision": 1,
+                                 "add_sources": [right], "remove_sources": [port] });
+        update.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        m.change(&s, json!([update]))
+    };
+    fails(update(json!({})), Code::Invalid);
+    assert_eq!(update(json!({ "body": "The falcon port is 9100." })).unwrap().note, None);
+    assert!(!m.page_now(&page).outdated);
 }

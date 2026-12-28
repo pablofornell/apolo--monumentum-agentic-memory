@@ -106,7 +106,7 @@ impl EntryType {
     pub(crate) fn clock(self) -> (Option<i64>, Option<i64>, f64) {
         match self {
             Self::Step => (Some(7), Some(7), 0.5),
-            Self::Attempt => (Some(14), Some(14), 0.7),
+            Self::Attempt => (Some(30), Some(60), 0.7),
             Self::Summary => (Some(14), Some(30), 0.7),
             Self::Note => (Some(30), Some(30), 0.8),
             Self::Lesson => (Some(90), Some(60), 1.0),
@@ -650,6 +650,9 @@ pub struct ChangeReceipt {
     /// The new revision of each page, by address. Empty when the change is held.
     pub revisions: BTreeMap<String, i64>,
     pub redacted: usize,
+    /// The pages of the change that are still marked, and how to end it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -706,6 +709,9 @@ pub struct SearchInput {
     /// The number of results: default 10, maximum 50.
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Also show the factors of each score: relevance, decay, confidence, usefulness and pinned. Default `false`.
+    #[serde(default)]
+    pub explain: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

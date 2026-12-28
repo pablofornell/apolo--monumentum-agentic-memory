@@ -70,4 +70,22 @@ test("the agent cannot overwrite a verified page, and sees the refusal", async (
   await visit(page, `#/knowledge/${id}`);
   await expect(page.locator(".corrections.outdated")).toContainText("9100");
   await shot(page, "page-outdated");
+
+  // The agent cannot end it with the source alone, and it stays when a person deletes the wrong entry.
+  const correction = (await memory.api("GET", `/entries/${source.id}`)).corrections[0];
+  const cite = [{ op: "update_page", address: "port", base_revision: 1, add_sources: [correction.id] }];
+  expect((await agent.fail("memory_change", { session, note: "Cite it", operations: cite })).code).toBe("invalid");
+  await visit(page, `#/journal/${source.id}`);
+  await button(page.locator(".reader"), "More actions").click();
+  await page.locator(".menu-item", { hasText: "Delete for ever" }).click();
+  await expect(page.locator("dialog.dialog")).toContainText("The correction about it stays");
+  await shot(page, "entry-delete-corrected");
+  await button(page.locator("dialog.dialog"), "Delete for ever").click();
+  await expect(toast(page, "The entry is deleted.")).toBeVisible();
+  await visit(page, `#/knowledge/${id}`);
+  await expect(page.locator(".corrections.outdated")).toContainText("9100");
+  await shot(page, "page-outdated-source-deleted");
+  const fixed = await agent.change(session, "Use 9100", [{ op: "update_page", address: "port", base_revision: 1, body: "It is 9100.", add_sources: [correction.id], remove_sources: [source.id] }]);
+  expect([fixed.state, fixed.note]).toEqual(["applied", undefined]);
+  await expect(page.locator(".corrections.outdated")).toHaveCount(0);
 });

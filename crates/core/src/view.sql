@@ -59,11 +59,12 @@ SELECT *,
 FROM named;
 
 -- The corrections in force about the sources of a page, that the page does not know: it does not cite the present
--- correction, and no person verified the page after it. `corrected_count` leaves out the corrections of an undo.
+-- correction, and no person verified the page after it. `corrected_count` leaves out the corrections of an undo, and
+-- `about_gone` does too. So a source that was deleted still makes its pages outdated.
 CREATE TEMP VIEW wrong_source AS
-SELECT s.page, s.ref AS item, c.id AS correction, c.seq
-FROM main.source s JOIN main.item e ON e.id = s.ref JOIN timed c ON c.about = s.ref
-WHERE e.corrected_count > 0 AND c.type = 'correction' AND c.state = 'in_force'
+SELECT s.page, s.ref AS item, c.id AS correction, c.seq, c.revision, c.updated_at
+FROM main.source s JOIN timed c ON c.target = s.ref
+WHERE coalesce((SELECT e.corrected_count > 0 FROM main.item e WHERE e.id = s.ref), 1) AND c.type = 'correction' AND c.state = 'in_force'
   AND NOT EXISTS (SELECT 1 FROM main.source own
                   WHERE own.page = s.page AND own.ref = c.id AND own.entry_revision = c.revision)
   AND c.updated_at >= coalesce((SELECT p.verified_at FROM main.item p WHERE p.id = s.page), 0);

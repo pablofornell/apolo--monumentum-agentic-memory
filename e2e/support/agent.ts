@@ -17,6 +17,8 @@ export interface ChangeReceipt {
   held_because: string[];
   revisions: Record<string, number>;
   redacted: number;
+  /** A page of the change is still outdated, and how to end it. */
+  note?: string;
 }
 export interface ToolError {
   code: string;

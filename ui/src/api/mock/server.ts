@@ -152,7 +152,7 @@ export function mockFetch(mode: string): Fetch {
     db.evidence = db.evidence.filter((e) => e.item !== x.id);
     for (const a of db.activity) if (a.items.includes(x.id)) a.text = null;
     for (const e of db.entries) {
-      if (e.about === x.id) e.about = null;
+      // A correction keeps the id in `about`: the pages that cite the entry stay outdated.
       if (e.superseded_by === x.id) x.superseded_by ? (e.superseded_by = x.superseded_by) : Object.assign(e, { superseded_by: null, expires_at: Date.now() });
     }
     db.entries = db.entries.filter((e) => e !== x);

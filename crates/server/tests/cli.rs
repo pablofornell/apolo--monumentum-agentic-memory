@@ -257,6 +257,14 @@ fn delete_shows_what_goes_and_needs_a_yes() {
     assert_eq!(look.code, 2);
     assert!(look.out.contains("Heron") && look.err.contains("--yes"), "{}", look.err);
     assert!(on(temp.path(), &["search", "heron"]).out.contains(id));
+    // It names the corrections that stay.
+    let engine = monumentum_server::open(temp.path()).unwrap();
+    let correction =
+        json!({ "workspace": "typo", "type": "correction", "title": "A bittern", "content": "Not so.", "about": id });
+    let owner = monumentum_core::model::Actor::owner();
+    let correction = engine.create_entry(&owner, serde_json::from_value(correction).unwrap()).unwrap().id;
+    let look = on(temp.path(), &["delete", id]).out;
+    assert!(look.contains(&format!("The correction {correction} stays: A bittern")), "{look}");
     // One wrong name stops all.
     assert_eq!(on(temp.path(), &["delete", id, "e_0000000000", "--yes"]).code, 1);
     assert!(on(temp.path(), &["search", "heron"]).out.contains(id));

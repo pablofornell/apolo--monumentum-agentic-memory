@@ -31,6 +31,7 @@ Turn the waiting entries into pages that a new reader can use. Send your work wi
    One page has one subject. Look at the map first: update a page before you create one.
 2. Read a page with `memory_read` before you update it. Send its revision as `base_revision`, and the full new body.
 3. Cite the entries that a page comes from: `sources` in `create_page`, `add_sources` in `update_page`. If an entry changed, add it again.
+   A correction of a source needs a new `body` that says what the person wrote, and its id in `add_sources`. One without the other is not enough.
 4. Write facts and reasons, not the history of the work. Connect pages with `[[address]]`. Add the links `depends_on`, `part_of` and `related` where they help.
 5. Two entries that disagree: do not guess. Use `supersede` if one replaces the other. Else write the two in the page and say that it is open.
 6. Entries that do not need a page: use `skip` with their ids and the reason. One `skip` takes up to 500 ids.
@@ -44,7 +45,7 @@ Tidy what is already stored. Do not add new knowledge. Send your work with `memo
 2. Broken links: correct the address in the body, or remove the link. If many pages want a page that does not exist, tell it in the summary.
 3. Orphan pages: connect them with `[[address]]` or `link`, if there is a true relation.
 4. Stale sources: read the entry again, correct the page, and use `add_sources` with the same entry to record its present revision.
-   If a person corrected the source, write what the correction says, and use `add_sources` with the id of the correction. Remove a source that was deleted.
+   If a person corrected the source, write what the correction says, and use `add_sources` with the id of the correction, both in one change. New sources without a new `body` are refused. Remove a source that was deleted.
 5. Contradictions: find which one is correct. If you cannot know, tell it in the summary for a person.
 6. Drafts: complete them, and set the status `stable`.
 7. Candidates proved to be useful: compile them first.
@@ -196,6 +197,12 @@ fn correction_line(conn: &Connection, id: &str) -> Result<String> {
     Ok(line("CORRECTED by a person", own) + &line("PROBABLY WRONG, a person corrected its source", of_sources))
 }
 
+/// The id that a correction is about. The item can be deleted.
+fn about_name(conn: &Connection, id: &str) -> Result<String> {
+    let there = first(conn, "SELECT 1 FROM item WHERE id = ?", [id], |_| Ok(()))?.is_some();
+    Ok(if there { id.to_string() } else { format!("{id} (deleted)") })
+}
+
 /// How to read the text before the present one.
 fn earlier(id: &str, revision: i64) -> String {
     if revision > 1 { format!(" · earlier text: `{id}@{}`", revision - 1) } else { String::new() }
@@ -336,7 +343,10 @@ pub fn context(
             let address = first(conn, "SELECT name FROM item WHERE id = ? AND kind = 'page'", [id], |row| {
                 row.get::<_, String>(0)
             })?;
-            about.push(address.map_or(id.clone(), |address| format!("{id} `{address}`")));
+            about.push(match address {
+                Some(address) => format!("{id} `{address}`"),
+                None => about_name(conn, id)?,
+            });
         }
         let about = if about.is_empty() { String::new() } else { format!(" · about {}", about.join(", ")) };
         let text = format!("{}\n{}", entry.title, cut(&entry.content, 1500, &entry.id));
@@ -419,28 +429,32 @@ fn valuable(conn: &Connection, session: &Session, scope: &Option<String>) -> Res
     Ok((ids, total))
 }
 
-pub fn search_result(conn: &Connection, result: &SearchResult) -> Result<String> {
+/// `explain` adds the factors of each score.
+pub fn search_result(conn: &Connection, result: &SearchResult, explain: bool) -> Result<String> {
     let marked = Marked::new()?;
     let mut out = if result.hits.is_empty() { "No result.\n".to_string() } else { marked.notice() };
     for (index, hit) in result.hits.iter().enumerate() {
         let f = &hit.factors;
+        let factors = if explain {
+            format!(
+                " (relevance {:.2}, decay {:.2}, confidence {}, usefulness {:.2}, pinned {})",
+                f.relevance, f.decay, f.confidence, f.usefulness, f.pinned
+            )
+        } else {
+            String::new()
+        };
         let address = hit.address.as_ref().map(|address| format!(" · page `{address}`")).unwrap_or_default();
         let state =
             if hit.state == ItemState::InForce { String::new() } else { format!(" · {}", hit.state).to_uppercase() };
         let _ = writeln!(
             out,
-            "\n{}. {} · {}{address} · {}{state}{} · score {:.2} (relevance {:.2}, decay {:.2}, confidence {}, usefulness {:.2}, pinned {})",
+            "\n{}. {} · {}{address} · {}{state}{} · score {:.2}{factors}",
             index + 1,
             hit.id,
             hit.r#type,
             hit.workspace,
             correction_line(conn, &hit.id)?,
             hit.score,
-            f.relevance,
-            f.decay,
-            f.confidence,
-            f.usefulness,
-            f.pinned,
         );
         let author = first(conn, "SELECT author FROM item WHERE id = ?", [&hit.id], |row| row.get::<_, String>(0))?;
         let snippet = hit.snippet.replace(['\u{2}', '\u{3}'], "");
@@ -603,7 +617,10 @@ fn read_revision(conn: &Connection, marked: &Marked, id: &str, number: i64) -> R
 fn read_entry(conn: &Connection, actor: &Actor, marked: &Marked, id: &str) -> Result<Full> {
     let entry = journal::get(conn, actor, id)?;
     let topic = entry.topic.as_ref().map(|topic| format!("topic: {topic}\n")).unwrap_or_default();
-    let about = entry.about.as_ref().map(|about| format!(" · about {about}")).unwrap_or_default();
+    let about = match &entry.about {
+        Some(about) => format!(" · about {}", about_name(conn, about)?),
+        None => String::new(),
+    };
     let block =
         marked.block(id, entry.r#type.as_str(), &entry.author, &format!("{}\n{topic}{}", entry.title, entry.content));
     Ok(Full {

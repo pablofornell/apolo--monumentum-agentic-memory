@@ -30,6 +30,7 @@ CREATE TABLE item (
   verified_at   INTEGER,
   superseded_by TEXT REFERENCES item(id) DEFERRABLE INITIALLY DEFERRED,
   about         TEXT REFERENCES item(id),
+  about_gone    TEXT,                          -- the id in `about`, after that item was deleted
   repeats       INTEGER NOT NULL DEFAULT 0,
   credit        REAL NOT NULL DEFAULT 1,
   doubt         REAL NOT NULL DEFAULT 1,
@@ -39,6 +40,8 @@ CREATE TABLE item (
   skipped       TEXT,                          -- why the entry does not need a page
   blocked       INTEGER NOT NULL DEFAULT 0,    -- after an undo, until a session uses the entry again
   same          TEXT,                          -- entries only: equal for texts that say the same (`similar::key`)
+  -- What a correction is about, also when it is deleted: the pages that took its text can still be wrong.
+  target TEXT GENERATED ALWAYS AS (coalesce(about, about_gone)) VIRTUAL,
   -- The one definition of "a page in force".
   live INTEGER GENERATED ALWAYS AS (kind = 'page' AND status <> 'deprecated' AND superseded_by IS NULL) VIRTUAL
 );
@@ -46,6 +49,7 @@ CREATE UNIQUE INDEX item_address ON item(workspace, name) WHERE kind = 'page';
 CREATE INDEX item_topic ON item(workspace, name) WHERE kind = 'entry';
 CREATE INDEX item_same ON item(workspace, same) WHERE kind = 'entry';
 CREATE INDEX item_about ON item(about) WHERE about IS NOT NULL;
+CREATE INDEX item_target ON item(target) WHERE target IS NOT NULL;
 CREATE INDEX item_replaced ON item(superseded_by) WHERE superseded_by IS NOT NULL;
 
 -- Entries with the same `hash` probably say something similar (`similar::traces`). The hash also has the workspace in
@@ -172,17 +176,3 @@ CREATE TABLE api_key (
   created_at   INTEGER NOT NULL,
   last_used_at INTEGER
 );
-
-CREATE VIRTUAL TABLE fts USING fts5(
-  title, name, body, content='item', content_rowid='seq', tokenize='unicode61 remove_diacritics 2'
-);
-CREATE TRIGGER item_added AFTER INSERT ON item BEGIN
-  INSERT INTO fts(rowid, title, name, body) VALUES (new.seq, new.title, new.name, new.body);
-END;
-CREATE TRIGGER item_deleted AFTER DELETE ON item BEGIN
-  INSERT INTO fts(fts, rowid, title, name, body) VALUES ('delete', old.seq, old.title, old.name, old.body);
-END;
-CREATE TRIGGER item_changed AFTER UPDATE OF title, name, body ON item BEGIN
-  INSERT INTO fts(fts, rowid, title, name, body) VALUES ('delete', old.seq, old.title, old.name, old.body);
-  INSERT INTO fts(rowid, title, name, body) VALUES (new.seq, new.title, new.name, new.body);
-END;

@@ -2,8 +2,8 @@
 import type { Entry, GraphNode, Lifetimes } from "../api/types";
 import { DAY, date, span } from "./time";
 
-export const HALF_LIFE: Record<string, number | null> = { step: 7, attempt: 14, summary: 14, note: 30, lesson: 90, decision: null, fact: null, preference: null, correction: null };
-export const LIFETIME: Record<string, number | null> = { step: 7, attempt: 14, summary: 30, note: 30, lesson: 60, decision: null, fact: null, preference: null, correction: null };
+export const HALF_LIFE: Record<string, number | null> = { step: 7, attempt: 30, summary: 14, note: 30, lesson: 90, decision: null, fact: null, preference: null, correction: null };
+export const LIFETIME: Record<string, number | null> = { step: 7, attempt: 60, summary: 30, note: 30, lesson: 60, decision: null, fact: null, preference: null, correction: null };
 
 export const lifetimeOf = (type: string, own?: Lifetimes): number | null => {
   const v = own?.[type];

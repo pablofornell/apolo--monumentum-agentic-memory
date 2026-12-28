@@ -303,6 +303,82 @@ impl<'a> Plan<'a> {
         }
     }
 
+    /// A page is marked while it can have a text that a person corrected. Only a new text ends this: not a change of the
+    /// sources alone, not a new address, and the old text cannot come back. The text and the source can also come in
+    /// two changes. Gives `true` if only a person can tell: the page was written after the correction, and does not cite it.
+    fn need_new_text(&self) -> Result<bool> {
+        let mut unsure = false;
+        // The wrong texts of the workspace are read one time, and only if a page has a new text.
+        let mut wrong_texts: Option<Vec<(Wrong, String)>> = None;
+        for page in &self.pages {
+            let sources = &page.now.sources;
+            let keeps_mark = |wrong: &Wrong| {
+                let knows = |s: &Source| s.r#ref == wrong.correction && s.entry_revision == Some(wrong.revision);
+                !sources.iter().any(knows) && sources.iter().any(|source| source.r#ref == wrong.item)
+            };
+            for wrong in wrong_sources(self.conn, "page = ?", &page.id)?.iter().filter(|wrong| !keeps_mark(wrong)) {
+                match text_before(self.conn, &page.id, wrong.at)? {
+                    Some(old) if same_text(&old, &page.now.body) => return Err(old_text(&page.address, wrong)),
+                    None if page.before.as_ref().is_some_and(|b| same_text(&b.body, &page.now.body)) => unsure = true,
+                    _ => {}
+                }
+            }
+            if page.before.as_ref().is_some_and(|before| same_text(&before.body, &page.now.body)) {
+                continue;
+            }
+            // The text is new here, but perhaps it is the one that a person corrected: in this page, …
+            let cited = if page.base > 0 { self.cited_corrections(page)? } else { vec![] };
+            for (wrong, _) in &cited {
+                // The newest correction counts: it can bring the first value back.
+                let changed_again = cited.iter().any(|(later, is_new)| {
+                    *is_new
+                        && later.at >= wrong.at
+                        && later.correction != wrong.correction
+                        && (later.item == wrong.item || later.item == wrong.correction)
+                });
+                if !changed_again
+                    && text_before(self.conn, &page.id, wrong.at)?.is_some_and(|old| same_text(&old, &page.now.body))
+                {
+                    return Err(old_text(&page.address, wrong));
+                }
+            }
+            // … or in a different one, also a retired one.
+            if wrong_texts.is_none() {
+                let marked = "page IN (SELECT id FROM item WHERE kind = 'page' AND workspace = ?)";
+                let mut texts = Vec::new();
+                for wrong in wrong_sources(self.conn, marked, self.workspace)? {
+                    if let Some(old) = text_before(self.conn, &wrong.page, wrong.at)? {
+                        texts.push((wrong, old));
+                    }
+                }
+                wrong_texts = Some(texts);
+            }
+            for (wrong, old) in wrong_texts.iter().flatten() {
+                if wrong.page != page.id && same_text(old, &page.now.body) && !keeps_mark(wrong) {
+                    return Err(old_text(&page.address, wrong));
+                }
+            }
+        }
+        Ok(unsure)
+    }
+
+    /// The corrections in force that the page will cite, and if the change adds them.
+    fn cited_corrections(&self, page: &PlannedPage) -> Result<Vec<(Wrong, bool)>> {
+        let old = page.before.as_ref().map(|text| text.sources.as_slice()).unwrap_or_default();
+        let mut found = Vec::new();
+        for source in page.now.sources.iter().filter(|source| source.kind == "entry") {
+            let cited = first(
+                self.conn,
+                "SELECT target, id, revision, updated_at FROM memory WHERE id = ? AND type = 'correction'
+                   AND target IS NOT NULL AND in_force",
+                [&source.r#ref],
+                |row| Ok(Wrong { page: page.id.clone(), ..Wrong::from_row(row, 0)? }),
+            )?;
+            found.extend(cited.map(|wrong| (wrong, !old.contains(source))));
+        }
+        Ok(found)
+    }
+
     /// Loads an entry of the workspace, or also of `shared`.
     fn entry(&self, id: &str, or_shared: bool) -> Result<EntryRow> {
         first(
@@ -749,6 +825,88 @@ fn get(conn: &Connection, actor: &Actor, id: &str) -> Result<Change> {
         .ok_or_else(|| Error::not_found("This change"))
 }
 
+/// A source of a page that a person corrected, and the correction.
+struct Wrong {
+    page: String,
+    item: String,
+    correction: String,
+    revision: i64,
+    at: i64,
+}
+
+impl Wrong {
+    /// The columns from `start`: the item, the correction, its revision and its time.
+    fn from_row(row: &Row, start: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            page: String::new(),
+            item: row.get(start)?,
+            correction: row.get(start + 1)?,
+            revision: row.get(start + 2)?,
+            at: row.get(start + 3)?,
+        })
+    }
+}
+
+fn wrong_sources(conn: &Connection, filter: &str, value: &str) -> Result<Vec<Wrong>> {
+    let sql =
+        format!("SELECT page, item, correction, revision, updated_at FROM wrong_source WHERE {filter} ORDER BY seq");
+    all(conn, &sql, [value], |row| Ok(Wrong { page: row.get(0)?, ..Wrong::from_row(row, 1)? }))
+}
+
+/// The last body of a page before a time.
+fn text_before(conn: &Connection, page: &str, at: i64) -> Result<Option<String>> {
+    let sql = "SELECT body FROM revision WHERE item = ? AND at < ? ORDER BY revision DESC LIMIT 1";
+    first(conn, sql, (page, at), |row| row.get(0))
+}
+
+fn same_text(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
+fn old_text(address: &str, wrong: &Wrong) -> Error {
+    Error::invalid(
+        format!(
+            "The text for `{address}` is the one from before the correction `{}` of the source `{}`. New sources or a new \
+             address do not make it right.",
+            wrong.correction, wrong.item
+        ),
+        "Nothing changed. Read the correction, and send the full new `body` with it in `add_sources`. If the text is \
+         already right, do not change the page: tell a person to verify it.",
+    )
+}
+
+/// Tells which of the pages are still marked, because a person corrected a source of them, and how to end it.
+fn still_marked(conn: &Connection, pages: &[PageEffect]) -> Result<Option<String>> {
+    let mut notes = Vec::new();
+    for page in pages {
+        let sql = "SELECT w.item, w.correction FROM wrong_source w JOIN item p ON p.id = w.page AND p.live
+                   WHERE w.page = ? ORDER BY w.seq";
+        for (item, correction) in
+            all(conn, sql, [&page.id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        {
+            notes.push(format!(
+                "The page `{}` is still marked PROBABLY WRONG: a person corrected its source `{item}`. Read `{correction}`, \
+                 write in `body` what it says, and cite it with `add_sources: [\"{correction}\"]`.",
+                page.address
+            ));
+        }
+    }
+    let more = notes.len().saturating_sub(10);
+    notes.truncate(10);
+    if more > 0 {
+        notes.push(format!("And {more} more. `memory_upkeep` with the mode `sleep` lists them."));
+    }
+    Ok((!notes.is_empty()).then(|| notes.join(" ")))
+}
+
+/// What a proposed change did.
+pub struct Proposed {
+    pub change: Change,
+    /// The new revision of each page, by address.
+    pub revisions: BTreeMap<String, i64>,
+    pub note: Option<String>,
+}
+
 /// Applies a change, or holds it for a person.
 pub fn propose(
     conn: &Connection,
@@ -757,7 +915,7 @@ pub fn propose(
     session: Option<&str>,
     note: &str,
     operations: &[Operation],
-) -> Result<(Change, BTreeMap<String, i64>)> {
+) -> Result<Proposed> {
     access::check(actor, Action::Curate, Some(workspace))?;
     workspace::get(conn, workspace)?;
     let note = input::text("note", note, 2000)?;
@@ -765,7 +923,11 @@ pub fn propose(
     if operations.is_empty() {
         return Err(Error::invalid("The change has no operations.", "Send at least one operation."));
     }
-    let plan = Plan::new(conn, workspace, actor.kind, BTreeMap::new(), operations)?;
+    let mut plan = Plan::new(conn, workspace, actor.kind, BTreeMap::new(), operations)?;
+    // Not in `Plan`: a person who changes a page or approves a change decides if the text is right.
+    if actor.kind == ActorKind::Agent && plan.need_new_text()? {
+        plan.held_because.insert("correction");
+    }
     let held: Vec<&str> = match actor.kind {
         ActorKind::Person => vec![],
         ActorKind::Agent => plan.held_because.iter().copied().collect(),
@@ -800,8 +962,9 @@ pub fn propose(
         ),
     )?;
     log(conn, actor, workspace, session, action, &plan.items(held.is_empty()), Some(&note))?;
+    let note = still_marked(conn, &effects.pages)?;
     let revisions = effects.pages.into_iter().map(|page| (page.address, page.after)).collect();
-    Ok((get(conn, actor, &id)?, revisions))
+    Ok(Proposed { change: get(conn, actor, &id)?, revisions, note })
 }
 
 /// Loads a change that a person will decide about.

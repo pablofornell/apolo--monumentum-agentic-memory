@@ -131,7 +131,7 @@ export function makeDb(now: number): Db {
 
   // Fresh things are more frequent than old ones, as in a memory that is in use.
   const age = (type: EntryType) => {
-    const reach = HALF_LIFE[type] === null ? 95 : { step: 13, attempt: 24, summary: 40, note: 46, lesson: 74 }[type as "step"];
+    const reach = HALF_LIFE[type] === null ? 95 : { step: 13, attempt: 50, summary: 40, note: 46, lesson: 74 }[type as "step"];
     return now - (r.next() ** 1.7 * reach * DAY + r.int(50) * MINUTE);
   };
   const TIMES: Partial<Record<EntryType, number>> = { note: 3, step: 4, attempt: 3, lesson: 2 };
@@ -423,6 +423,7 @@ export function sourceCorrections(db: Db, p: StoredPage, now: number): Entry[] {
 }
 
 export function graphEdges(db: Db): GraphEdge[] {
+  const there = new Set([...db.entries, ...db.pages].map((x) => x.id));
   const ids = new Map(db.pages.map((p) => [`${p.workspace}:${p.address}`, p.id]));
   const out: GraphEdge[] = [];
   for (const l of db.links) {
@@ -435,7 +436,7 @@ export function graphEdges(db: Db): GraphEdge[] {
   }
   for (const e of db.entries) {
     if (e.superseded_by) out.push({ from: e.id, to: e.superseded_by, kind: "superseded" });
-    if (e.about) out.push({ from: e.id, to: e.about, kind: "about" });
+    if (e.about && there.has(e.about)) out.push({ from: e.id, to: e.about, kind: "about" });
   }
   return out;
 }

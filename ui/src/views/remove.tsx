@@ -1,6 +1,6 @@
 // Delete for ever. Each dialog says what goes, what stays, and the milder way, because nothing brings the item back.
 import { createSignal, For, type JSX, Show } from "solid-js";
-import type { EntryDetail, PageDetail, Workspace } from "../api/types";
+import type { Entry, EntryDetail, PageDetail, Workspace } from "../api/types";
 import { dropDraftsIn, dropDraftsOf } from "../lib/drafts";
 import { count } from "../lib/text";
 import { plainTitle } from "../lib/markdown-text";
@@ -29,6 +29,16 @@ function itemGone(id: string, said: string) {
 function Items(props: { of: { id: string; title: string | null }[] }) {
   return <ul class="links removal-list"><For each={props.of}>{(x) => <li><ItemLink id={x.id} title={x.title} /></li>}</For></ul>;
 }
+/** The corrections about the item stay, and so does the mark of the pages that do not know them. */
+function Corrections(props: { of: Entry[]; cited: boolean }) {
+  const list = () => props.of.filter((c) => c.in_force);
+  return (
+    <Show when={list().length}>
+      <p>{list().length === 1 ? "The correction about it stays" : `The ${list().length} corrections about it stay`} in the journal{props.cited ? ", and a page that does not know it stays marked as outdated" : ""}.</p>
+      <Items of={list().map((c) => ({ id: c.id, title: plainTitle(c.title) }))} />
+    </Show>
+  );
+}
 /** The parts of each dialog. A link in it closes it. */
 function Removal(props: { title: string; ready?: boolean; close(): void; send(): Promise<unknown>; goes: JSX.Element; stays: JSX.Element; milder: JSX.Element; children?: JSX.Element }) {
   return (
@@ -55,11 +65,13 @@ export function deleteEntry(e: EntryDetail) {
       }}
       goes={<><b>{plainTitle(e.title)}</b> goes with {e.revisions.length > 1 ? `all ${e.revisions.length} revisions` : "its text"}, its evidence, and its part of the log and of all changes. Nothing brings it back.</>}
       stays={
-        <Show when={e.cited_by.length} fallback={<p>No page cites it. <Show when={e.corrections.length}>The corrections about it stay in the journal.</Show></p>}>
-          <p>{e.cited_by.length === 1 ? "A page cites it, and the text of that page" : `${e.cited_by.length} pages cite it, and their text`} can still have what was in the entry. Look at {e.cited_by.length === 1 ? "it" : "them"} first.</p>
-          <Items of={e.cited_by} />
-          <Show when={e.corrections.length}><p>The corrections about it stay too.</p></Show>
-        </Show>
+        <>
+          <Show when={e.cited_by.length} fallback={<p>No page cites it.</p>}>
+            <p>{e.cited_by.length === 1 ? "A page cites it, and the text of that page" : `${e.cited_by.length} pages cite it, and their text`} can still have what was in the entry. Look at {e.cited_by.length === 1 ? "it" : "them"} first.</p>
+            <Items of={e.cited_by} />
+          </Show>
+          <Corrections of={e.corrections} cited={e.cited_by.length > 0} />
+        </>
       }
       milder={
         <Show when={e.in_force} fallback={<p>It is {e.superseded ? "replaced" : "expired"} already, so agents do not see it in a search.</p>}>
@@ -91,7 +103,7 @@ export function deletePage(p: PageDetail, retire: () => void) {
             <Items of={from()} />
           </Show>
           <Show when={sources()}><p>{sources() === 1 ? "Its source stays" : `Its ${sources()} sources stay`} in the journal, and an agent can make a page from {sources() === 1 ? "it" : "them"} again.</p></Show>
-          <Show when={p.corrections.length}><p>The corrections about it stay in the journal.</p></Show>
+          <Corrections of={p.corrections} cited={false} />
         </>
       }
       milder={

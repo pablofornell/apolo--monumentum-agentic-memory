@@ -2,7 +2,8 @@
 
 use crate::error::{Error, Result};
 use crate::model::*;
-use crate::store::{Json, all, first};
+use crate::store::{Json, all, first, sha256};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, Row};
 use std::collections::HashMap;
 
@@ -17,10 +18,50 @@ pub struct Wanted<'a> {
     pub limit: usize,
 }
 
-/// The words of a query as FTS5 strings. Quotes make each word plain text, so no syntax can cause an error.
-fn terms(text: &str, prefix: bool) -> Vec<String> {
-    // A combining accent is a part of its word.
-    let in_word = |c: char| c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c);
+/// A combining accent is a part of its word.
+fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
+}
+
+/// The mark of a workspace in the index. All marks have the same length, so a mark and a word cannot look like others.
+/// The marks are in the database, so the calculation must stay the same.
+fn place(workspace: &str) -> String {
+    sha256(workspace)[..10].to_string()
+}
+
+/// Puts the mark before each word. The number of words stays the same, so `snippet` finds them in the plain text.
+fn placed(place: &str, text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    let mut inside = false;
+    for c in text.chars() {
+        if !inside && c.is_alphanumeric() {
+            out.push_str(place);
+            inside = true;
+        }
+        inside &= in_word(c);
+        out.push(c);
+    }
+    out
+}
+
+/// How much a word says, as `bm25` of FTS5 calculates it.
+fn rarity(all: f64, with_word: f64) -> f64 {
+    let rarity = ((all - with_word + 0.5) / (with_word + 0.5)).ln();
+    if rarity > 0.0 { rarity } else { 1e-6 }
+}
+
+/// The SQL functions of the index. A program that writes to `item` needs them.
+pub fn add_functions(conn: &Connection) -> rusqlite::Result<()> {
+    let pure = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_INNOCUOUS;
+    conn.create_scalar_function("placed", 2, pure, |ctx| {
+        let place = place(ctx.get_raw(0).as_str()?);
+        Ok(ctx.get_raw(1).as_str_or_null()?.map(|text| placed(&place, text)))
+    })?;
+    conn.create_scalar_function("rarity", 2, pure, |ctx| Ok(rarity(ctx.get(0)?, ctx.get(1)?)))
+}
+
+/// The words of a query, each one time.
+fn query_words(text: &str) -> Vec<String> {
     let mut words: Vec<String> = Vec::new();
     for word in text.split(|c| !in_word(c)).filter(|w| w.contains(char::is_alphanumeric)).map(str::to_lowercase) {
         if !words.contains(&word) {
@@ -28,10 +69,23 @@ fn terms(text: &str, prefix: bool) -> Vec<String> {
         }
     }
     words.truncate(32);
-    let last = words.len().wrapping_sub(1);
-    let term =
-        |(i, word): (usize, String)| if prefix && i == last { format!("\"{word}\"*") } else { format!("\"{word}\"") };
-    words.into_iter().enumerate().map(term).collect()
+    words
+}
+
+/// The words as FTS5 strings for one workspace. Quotes make each word plain text, so no syntax can cause an error.
+fn terms(words: &[String], prefix: bool, workspace: &str) -> Vec<String> {
+    let place = place(workspace);
+    let term = |(i, word): (usize, &String)| {
+        let end = if prefix && i + 1 == words.len() { "*" } else { "" };
+        format!("\"{}\"{end}", placed(&place, word))
+    };
+    words.iter().enumerate().map(term).collect()
+}
+
+/// The names of the workspaces in a scope.
+fn places(conn: &Connection, scope: &Option<String>) -> Result<Vec<String>> {
+    let sql = "SELECT name FROM workspace WHERE ?1 IS NULL OR name IN (SELECT value FROM json_each(?1))";
+    all(conn, sql, [scope], |row| row.get(0))
 }
 
 struct Ranked {
@@ -92,29 +146,52 @@ pub fn check_types(conn: &Connection, scope: &Option<String>, types: &[String]) 
 }
 
 pub fn search(conn: &Connection, wanted: &Wanted) -> Result<SearchResult> {
-    let terms = terms(wanted.text, wanted.prefix);
-    if terms.is_empty() {
+    let words = query_words(wanted.text);
+    if words.is_empty() {
         let hint = Some("The query has no words. Search for the words that the text can contain.".into());
         return Ok(SearchResult { hits: vec![], hidden: Hidden::default(), hint });
     }
     let types = wanted.types.map(Json);
-    // Each word is one query, so the number of words that match is known. The sum of their BM25 is the BM25 of all.
+    // Each word is one query for each workspace, so the number of words that match is known, and the words of other
+    // workspaces cost nothing. The sum of their BM25 is the BM25 of all.
+    let mut queries: Vec<(usize, String)> = Vec::new();
+    let places = places(conn, wanted.scope)?;
+    for place in &places {
+        queries.extend(terms(&words, wanted.prefix, place).into_iter().enumerate());
+    }
+    // `bm25` compares the rows of one workspace with the size of all. `rate` makes it how rare the word is in the scope:
+    // a common word must not count more because other workspaces are large, or because `shared` has it one time.
     let sql = "
-        WITH word AS MATERIALIZED (
-          SELECT fts.rowid AS seq, -bm25(fts, 4.0, 3.0, 1.0) AS bm
-          FROM json_each(?1) AS term CROSS JOIN fts WHERE fts MATCH term.value
+        WITH term AS MATERIALIZED (
+          SELECT key, json_extract(value, '$[0]') AS word, json_extract(value, '$[1]') AS text FROM json_each(?1)
         ),
-        hit AS MATERIALIZED (SELECT seq, count(*) AS words, sum(bm) AS bm FROM word GROUP BY seq)
+        found AS MATERIALIZED (
+          SELECT fts.rowid AS seq, term.key, term.word, -bm25(fts, 4.0, 3.0, 1.0) AS bm
+          FROM term CROSS JOIN fts WHERE fts MATCH term.text
+        ),
+        number AS (SELECT key, word, count(*) AS own FROM found GROUP BY key),
+        size AS MATERIALIZED (
+          SELECT (SELECT count(*) FROM item) AS total,
+            (SELECT count(*) FROM json_each(?4) p CROSS JOIN item i ON i.workspace = p.value AND i.kind = 'entry')
+            + (SELECT count(*) FROM json_each(?4) p CROSS JOIN item i ON i.workspace = p.value AND i.kind = 'page')
+            AS inside
+        ),
+        rate AS MATERIALIZED (
+          SELECT key, rarity(inside, sum(own) OVER (PARTITION BY word)) / rarity(total, own) AS rate FROM number, size
+        ),
+        hit AS MATERIALIZED (
+          SELECT seq, count(*) AS words, sum(bm * rate) AS bm FROM found JOIN rate USING (key) GROUP BY seq
+        )
         SELECT m.seq, m.id, m.kind, m.workspace, m.type, m.name, m.title, m.superseded_by, m.state, m.worth, m.decay,
                m.confidence, m.usefulness, m.pin, hit.words, hit.bm, max(hit.bm) OVER () AS best
         FROM hit CROSS JOIN memory m ON m.seq = hit.seq
         WHERE (?2 IS NULL OR m.workspace IN (SELECT value FROM json_each(?2)))
           AND (?3 IS NULL OR m.type IN (SELECT value FROM json_each(?3))
                OR m.kind = 'page' AND 'page' IN (SELECT value FROM json_each(?3)))";
-    let words = terms.len() as f64;
+    let number = words.len() as f64;
     let mut hidden = Hidden::default();
-    let mut ranked = all(conn, sql, (Json(&terms), wanted.scope, types), |row| {
-        ranked_from_row(row, words, row.get::<_, f64>("best")?.max(f64::MIN_POSITIVE))
+    let mut ranked = all(conn, sql, (Json(&queries), wanted.scope, types, Json(&places)), |row| {
+        ranked_from_row(row, number, row.get::<_, f64>("best")?.max(f64::MIN_POSITIVE))
     })?;
     for one in &ranked {
         match one.hit.state {
@@ -130,8 +207,8 @@ pub fn search(conn: &Connection, wanted: &Wanted) -> Result<SearchResult> {
     let mut hits = in_order(conn, ranked)?;
     hits.truncate(wanted.limit);
 
-    let query = terms.join(" OR ");
     for one in &mut hits {
+        let query = terms(&words, wanted.prefix, &one.hit.workspace).join(" OR ");
         one.hit.snippet = first(
             conn,
             "SELECT snippet(fts, 2, char(2), char(3), '…', 32) FROM fts WHERE fts MATCH ?1 AND rowid = ?2",

@@ -28,6 +28,9 @@ pub use access::SHARED;
 pub use clock::{Clock, DAY_MS, ManualClock, SystemClock};
 pub use error::{Code, Error, Result};
 pub use render::{PROTOCOL, prompt};
+/// For tests that write into the file without the engine.
+#[doc(hidden)]
+pub use search::add_functions as add_index_functions;
 
 use access::Action;
 use model::*;
@@ -138,7 +141,7 @@ impl Engine {
                     limit,
                 },
             )?;
-            let text = render::search_result(tx, &result)? + &note;
+            let text = render::search_result(tx, &result, input.explain == Some(true))? + &note;
             Ok((session, main, result, text))
         })?;
         // The search itself does not need the write lock.
@@ -220,7 +223,7 @@ impl Engine {
         let (actor, input, redacted) = Self::enter(actor, input)?;
         self.write(|tx| {
             let session = feedback::current(tx, &actor, Action::Curate, &input.session)?;
-            let (change, revisions) =
+            let changes::Proposed { change, revisions, note } =
                 changes::propose(tx, &actor, &session.workspace, Some(&session.id), &input.note, &input.operations)?;
             Ok(ChangeReceipt {
                 id: change.id,
@@ -228,6 +231,7 @@ impl Engine {
                 held_because: change.held_because,
                 revisions,
                 redacted,
+                note,
             })
         })
     }
@@ -350,7 +354,7 @@ impl Engine {
         let (actor, input, _) = Self::enter(actor, input)?;
         self.write(|tx| {
             let workspace = input::workspace(&input.workspace)?;
-            Ok(changes::propose(tx, &actor, &workspace, None, &input.note, &input.operations)?.0)
+            Ok(changes::propose(tx, &actor, &workspace, None, &input.note, &input.operations)?.change)
         })
     }
 

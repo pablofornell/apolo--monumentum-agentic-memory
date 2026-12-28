@@ -142,7 +142,7 @@ img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; fo
 Nothing brings a deleted item back, so this action is quiet, and its dialog is not.
 
 - It is the last action of the menu of an entry or a page, and the last line of the settings of a workspace. Only a person who can curate sees it, and `shared` does not have it. In a list or as a key it does not exist.
-- The dialog says what goes, what stays (with links to the pages that can still have the text) and a milder way, which is one click away: an expiry date, or to retire the page. For a workspace the person types its name, beside the numbers of entries and pages.
+- The dialog says what goes, what stays (with links to the pages that can still have the text, and to the corrections) and a milder way, which is one click away: an expiry date, or to retire the page. For a workspace the person types its name, beside the numbers of entries and pages.
 - The focus starts on "Cancel" or in the box for the name, never on the button that deletes. `Ctrl Enter` does not work here.
 - After it, the view goes to the list, or the settings show the other workspaces. The local drafts of the item go too, because they have its text. The message has no "Undo".
 - When somebody else deletes the open item, its text goes from the screen. If the open workspace goes, all workspaces are in view, and a message tells why. A text in the editor stays, because the person typed it.

@@ -2,6 +2,23 @@
 
 The text below a version goes into its release on GitHub. New changes go on top, below `## <version> - <date>`.
 
+## 0.3.0 - 2026-12-28
+
+The faults that a full test of 0.2.0 found. The memory file is changed to the new version at the first start. 0.2.0 cannot open
+it after that, so make a copy first if you want to go back. Close all programs of 0.2.0 before the first start, also the
+`monumentum mcp` of your agents: an old program that stays open cannot save.
+
+- **The warning of a page stays until its text changes.** An agent that only cites the correction, only removes the wrong source,
+  moves the old text to a new address or brings it back now gets an error. If the page was written after the correction, a change that
+  only cites it waits for a person. If a page is still marked after a change, the answer says why and how to end it.
+- **The warning also stays when the corrected entry is deleted.** The correction keeps the id of the entry. `monumentum delete`
+  and the dialog of the app list the corrections that stay.
+- **More passwords are removed:** "usuario admin y contraseña …", "entra con admin/…", `curl -u`, `mysql -p` and `sshpass -p`.
+  A password of normal words in a sentence is still not found.
+- **A search does not get slower when other workspaces grow.** Each workspace has its own word lists in the index.
+- **Failed attempts live longer:** 60 days without use, not 14. This also applies to the entries that are already there.
+- **Shorter search results for agents:** the factors of a score only show with `explain: true`.
+
 ## 0.2.0 - 2026-12-28
 
 The faults that a full test of 0.1.0 found. The memory file is changed to the new version at the first start. 0.1.0 cannot open
