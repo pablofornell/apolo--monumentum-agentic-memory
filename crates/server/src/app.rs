@@ -1,6 +1,7 @@
 //! The router: what all requests pass before the routes of the API, of MCP and of the web interface.
 
 use crate::events::Hub;
+use crate::unread::Unread;
 use crate::{ServeOptions, api, mcp, ui};
 use axum::Router;
 use axum::extract::{Request, State};
@@ -104,6 +105,7 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
     let method = request.method().clone();
     let path = request.uri().path().to_string();
     let api = is_under(&path, "/api");
+    let (request, unread) = Unread::watch(request);
     let mut response = if api && method == Method::OPTIONS {
         preflight()
     } else if api {
@@ -112,6 +114,7 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
             Err(problem) => problem.into_response(),
         }
     } else if is_under(&path, "/mcp") && request.headers().contains_key(header::ORIGIN) {
+        drop(request);
         // Agents are not browsers. A page in a browser must not reach the memory, also not after DNS rebinding.
         Problem::from(Error::new(
             Code::Forbidden,
@@ -124,10 +127,13 @@ async fn guard(State(app): State<App>, request: Request, next: Next) -> Response
     } else {
         next.run(request).await
     };
-    // These answers can go out before the body of the request is read. The connection then closes: a client that does not
-    // know this uses it again, and its next request fails.
-    let unread = [StatusCode::PAYLOAD_TOO_LARGE, StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN];
-    let close = unread.contains(&response.status());
+    // These answers can be ready before the body of the request is read. The connection then closes: a client that does
+    // not know this uses it again, and its next request fails.
+    let early = [StatusCode::PAYLOAD_TOO_LARGE, StatusCode::UNAUTHORIZED, StatusCode::FORBIDDEN];
+    let close = early.contains(&response.status());
+    if close {
+        unread.discard().await;
+    }
     let headers = response.headers_mut();
     if close {
         headers.insert(header::CONNECTION, HeaderValue::from_static("close"));

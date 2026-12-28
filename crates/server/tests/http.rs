@@ -282,6 +282,37 @@ async fn all_errors_are_json() {
     assert_eq!(denied.headers()["access-control-allow-origin"], "*");
 }
 
+/// A client that is still sending must get the answer, not a broken connection.
+#[test]
+fn an_early_answer_waits_for_the_rest_of_the_body() {
+    use std::io::{Read, Write};
+    let server = Server::start();
+    let address = server.url.strip_prefix("http://").unwrap();
+    let key = format!("Authorization: Bearer {}\r\n", server.owner);
+    let origin = "Origin: http://example.com\r\n".to_string();
+    for (path, header, status) in
+        [("/api/entries", &key, 413), ("/api/entries", &String::new(), 401), ("/mcp", &origin, 403)]
+    {
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(WAIT)).unwrap();
+        let part = vec![b'x'; 1024 * 1024];
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {address}\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            6 * part.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        for n in 0..6 {
+            stream.write_all(&part).unwrap_or_else(|error| panic!("{path} {status}, part {n}: {error}"));
+            // Time for a server that does not wait to answer and close.
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with(&format!("HTTP/1.1 {status} ")), "{path}: {answer}");
+        assert!(answer.to_lowercase().contains("connection: close") && answer.contains("\"error\""), "{answer}");
+    }
+}
+
 #[tokio::test]
 async fn the_web_interface_has_a_strict_policy() {
     let server = Server::start();

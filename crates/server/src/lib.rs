@@ -11,6 +11,7 @@ mod events;
 mod logging;
 mod mcp;
 mod ui;
+mod unread;
 
 pub use command::cli;
 pub use logging::init_logging;
