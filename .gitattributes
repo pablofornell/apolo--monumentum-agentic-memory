@@ -1,0 +1,6 @@
+# The same line ends on all systems: tests compare text, and Windows would change it.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.woff2 binary
