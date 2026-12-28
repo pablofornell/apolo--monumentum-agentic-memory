@@ -1,0 +1,11 @@
+<!-- The mark of the interface (ui/public/favicon.svg): a stone on three layers that fade. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect x="32" y="32" width="960" height="960" rx="200" fill="#0a0b0c" />
+  <rect x="34" y="34" width="956" height="956" rx="198" fill="none" stroke="#f1efe9" stroke-opacity=".19" stroke-width="4" />
+  <g fill="#f1efe9">
+    <rect x="260" y="204" width="504" height="280" />
+    <rect x="260" y="540" width="504" height="56" opacity=".72" />
+    <rect x="260" y="652" width="504" height="56" opacity=".42" />
+    <rect x="260" y="764" width="504" height="56" opacity=".2" />
+  </g>
+</svg>
