@@ -1,0 +1,125 @@
+/* Design tokens. See docs/DESIGN.md. All components use these names only. */
+/* Only the Latin files of the fonts: the browser uses a font of the system for other scripts. */
+@font-face {
+  font-family: "Inter";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2191, U+2193, U+2212;
+}
+
+:root {
+  --font: "Inter", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --k: 1; /* the text size of the person */
+  --text-xs: calc(10px * var(--k)); /* uppercase labels */
+  --text-s: calc(11px * var(--k)); /* facts below a title */
+  --text-sm: calc(12px * var(--k)); /* the interface */
+  --text-md: calc(13px * var(--k)); /* lists and menus */
+  --text-lg: calc(15px * var(--k)); /* the text of a page */
+  --text-xl: calc(24px * var(--k)); /* the title of an item */
+
+  --rail: 204px;
+  --bar: 0px; /* the bar of the window: only the desktop app has it */
+  --head: 48px;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
+  --fast: 120ms;
+  --slow: 420ms;
+
+  /* Each ground needs two colours only. The rest comes from the ink. */
+  --hair: color-mix(in srgb, var(--ink) 19%, var(--bg));
+  --faint: color-mix(in srgb, var(--ink) 9%, transparent);
+  --wash: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  --dim: color-mix(in srgb, var(--ink) 67%, var(--bg));
+}
+
+/* Grounds: three stones. */
+:root,
+[data-ground="basalt"] {
+  color-scheme: dark;
+  --bg: #0a0b0c;
+  --ink: #f1efe9;
+}
+[data-ground="slate"] {
+  color-scheme: dark;
+  --bg: #1b2126;
+  --ink: #eceff0;
+}
+[data-ground="marble"] {
+  color-scheme: light;
+  --bg: #f7f7f5;
+  --ink: #131416;
+}
+
+/* The minerals: the colours of the data. Each pair is tested for colour blindness (see docs/DESIGN.md).
+   Do not change one by eye: test all pairs again.
+   What has no end and what lives long has a colour. What passes quickly is grey. */
+:root,
+[data-ground="basalt"],
+[data-ground="slate"] {
+  --t-decision: #5572ee; /* lapis */
+  --t-lesson: #a2e690; /* malachite */
+  --t-fact: #3ab4c2; /* turquoise */
+  --t-preference: #e5c0fd; /* amethyst */
+  --t-correction: #fa8855; /* cinnabar */
+  --t-note: #907a0b; /* ochre */
+  --t-attempt: #b75b90; /* rhodonite */
+  --t-summary: #a9adab; /* lead */
+  --t-step: #7d8285; /* ash */
+}
+[data-ground="slate"] {
+  --t-step: #8d9396;
+}
+[data-ground="marble"] {
+  --t-decision: #0039a9;
+  --t-lesson: #1c500c;
+  --t-fact: #067e8d;
+  --t-preference: #a17bd4;
+  --t-correction: #bb4653;
+  --t-note: #a58b02;
+  --t-attempt: #6b1f5b;
+  --t-summary: #68706d;
+  --t-step: #858c8e;
+}
+:root {
+  --t-page: var(--ink);
+  --alert: var(--t-correction);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --fast: 1ms;
+    --slow: 1ms;
+  }
+}
+[data-motion="reduced"] {
+  --fast: 1ms;
+  --slow: 1ms;
+}
+
+[data-type="decision"] { --own: var(--t-decision); }
+[data-type="lesson"] { --own: var(--t-lesson); }
+[data-type="fact"] { --own: var(--t-fact); }
+[data-type="preference"] { --own: var(--t-preference); }
+[data-type="correction"] { --own: var(--t-correction); }
+[data-type="note"] { --own: var(--t-note); }
+[data-type="attempt"] { --own: var(--t-attempt); }
+[data-type="summary"] { --own: var(--t-summary); }
+[data-type="step"] { --own: var(--t-step); }
+[data-type="page"] { --own: var(--ink); }
