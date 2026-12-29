@@ -199,9 +199,14 @@ start_app first
 has_banner() { xdotool search --onlyvisible --name '^Monumentum \(starting\)$' >/dev/null 2>&1; }
 check "the banner shows first" wait_for 20 has_banner
 check "the window waits behind it" test -z "$(window_id)"
-sleep 1
-import -window root "$SHOTS/banner.png"
-check "the banner has a picture" test "$(convert "$SHOTS/banner.png" -format '%k' info:)" -gt 40
+# It stays 1.6 s after its page is there. A slow computer needs a moment before that, and shows only the black ground.
+banner_painted() {
+  has_banner || return 1
+  import -window root "$TMP/banner.png"
+  has_banner || return 1 # it can be the main window already
+  [ "$(convert "$TMP/banner.png" -format '%k' info:)" -gt 40 ] && cp "$TMP/banner.png" "$SHOTS/banner.png"
+}
+check "the banner has a picture" wait_for 10 banner_painted
 check "the window shows" wait_for 30 has_window
 # From the first moment on, nothing that is bright can show.
 brightest=0
