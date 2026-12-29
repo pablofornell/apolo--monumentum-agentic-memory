@@ -148,7 +148,8 @@ fn a_save_does_not_depend_on_the_size_of_the_memory() {
     };
     let (large, new) = (save("large"), save("new"));
     println!("save in 10000 entries: {large:?}, in a new workspace: {new:?}");
-    assert!(large < Duration::from_millis(25) && new < Duration::from_millis(25), "{large:?} {new:?}");
+    // A computer with a slow disk needs more than 25 ms for each save, also in an empty workspace. The size must not count.
+    assert!(large < Duration::from_millis(25).max(new * 4), "{large:?} {new:?}");
     let start = Instant::now();
     m.engine.delete_workspace(&person(), "large").unwrap();
     println!("delete: {:?}", start.elapsed());
