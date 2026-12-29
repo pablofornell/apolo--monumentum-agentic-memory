@@ -216,7 +216,7 @@ function Body(props: { c: ChangeDetail; reload(): Promise<void> }) {
           {/* Keyed: a new version of the change is drawn again as a whole. */}
           <Show when={`${c().fingerprint} ${c().operations.length}`} keyed>{(_) => <ul><For each={c().operations} fallback={<li class="dim">Nothing of it is left to show.</li>}>{(o) => <li><span><OperationText o={o} ws={c().workspace} before={"address" in o ? (c().diffs.find((d) => d.address === o.address)?.before ?? null) : null} /></span></li>}</For></ul>}</Show>
         </section>
-        <For each={c().diffs}>
+        <div class="page-diffs"><For each={c().diffs}>
           {(d) => (
             <section class="page-diff">
               <h2>
@@ -235,7 +235,7 @@ function Body(props: { c: ChangeDetail; reload(): Promise<void> }) {
               </Show>
             </section>
           )}
-        </For>
+        </For></div>
       </div>
     </article>
   );

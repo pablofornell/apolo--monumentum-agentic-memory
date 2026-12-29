@@ -19,22 +19,24 @@ export interface Plan {
 }
 const SPACE = 13;
 
-export function planSection(layers: Layer[], width: number, room: number): Plan {
+/** `largest`: the size of a block when there is room for all. A wide picture has larger ones. */
+export function planSection(layers: Layer[], width: number, room: number, largest = 11): Plan {
   const plan = (size: number): Plan => {
-    const gap = size >= 7 ? 3 : size >= 4 ? 2 : 1;
+    const gap = size >= 14 ? 4 : size >= 7 ? 3 : size >= 4 ? 2 : 1;
     const step = size + gap;
+    const space = Math.max(SPACE, size);
     let y = 0;
     const places = layers.map((l) => {
       const columns = Math.max(1, Math.floor((width + gap) / (l.stone ? step * 2 : step)));
       // An empty layer keeps a thin place: nothing from that time is also a fact.
       const height = Math.max(1, Math.ceil(l.count / columns)) * step - gap;
       const place = { y, height, columns };
-      y += height + SPACE;
+      y += height + space;
       return place;
     });
-    return { size, gap, layers: places, height: y - SPACE };
+    return { size, gap, layers: places, height: y - space };
   };
-  for (let size = 11; size > 2; size--) {
+  for (let size = largest; size > 2; size--) {
     const p = plan(size);
     if (p.height <= room) return p;
   }

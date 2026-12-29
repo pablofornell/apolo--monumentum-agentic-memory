@@ -334,21 +334,22 @@ dialog { color: inherit; border: 1px solid var(--hair); background: var(--bg); p
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 .dialog {
   width: min(520px, calc(100vw - 24px));
-  max-height: calc(100dvh - 48px);
+  max-height: calc(100dvh - 48px - 2 * var(--bar));
   overflow: hidden auto;
   animation: rise 260ms var(--ease);
   &::backdrop { background: color-mix(in srgb, var(--bg) 72%, transparent); }
   &.small { width: min(400px, calc(100vw - 24px)); }
-  &.wide { width: min(720px, calc(100vw - 24px)); }
+  &.wide { width: min(clamp(720px, 40vw, 960px), calc(100vw - 24px)); }
 }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 12px 0 20px; h2 { font-size: var(--text-lg); } }
 .dialog-body { display: grid; gap: 16px; padding: 14px 20px 20px; }
 .dialog-lead { color: var(--dim); line-height: 1.55; text-wrap: pretty; b { color: var(--ink); font-weight: 600; } }
-.dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--faint); }
+.dialog-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--faint); /* always in reach, also in a low window */ position: sticky; bottom: 0; background: var(--bg); }
 .removal { display: grid; gap: 18px; line-height: 1.55; overflow-wrap: anywhere; section { display: grid; gap: 8px; justify-items: start; } p { text-wrap: pretty; } }
 .removal-list { max-height: 30vh; padding: 2px 0; overflow: hidden auto; }
 .form-error { margin: 0 20px 14px; padding: 8px 12px; border: 1px solid var(--alert); }
-.checks { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; label { display: flex; align-items: center; gap: 8px; min-height: 26px; } input { accent-color: var(--ink); } }
+.checks-find { display: flex; align-items: center; gap: 12px; }
+.checks { display: grid; grid-template-columns: 1fr 1fr; align-content: start; gap: 6px 16px; max-height: 208px; overflow: hidden auto; label { display: flex; align-items: center; gap: 8px; min-height: 26px; } input { accent-color: var(--ink); } }
 .secret pre { font-size: var(--text-md); }
 
 @media (pointer: coarse) {

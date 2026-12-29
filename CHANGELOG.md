@@ -2,6 +2,20 @@
 
 The text below a version goes into its release on GitHub. New changes go on top, below `## <version> - <date>`.
 
+## 0.4.0 - 2026-12-29
+
+The interface: its size, large screens, many workspaces, and the start.
+
+- **The size of the interface.** `Ctrl +`, `Ctrl -` and `Ctrl 0`, or Ctrl and the wheel, change it in the desktop app, from 80% to 200%.
+  It is also in Settings → Look. The default is automatic: 125% on a 2K screen and 175% on a 4K screen, if the system does not
+  enlarge the applications itself. A browser keeps its own zoom.
+- **Large screens.** The views use the space of 2K and 4K screens, and the first window is larger there.
+- **A smallest window** of 960 x 600. All views are tested at this size, and the interface never grows more than the window permits.
+- **Home.** The activity takes the height that is left, with whole rows, and does not make the page long. "Show older" opens more.
+  In a small window the page scrolls, but no longer because of the activity.
+- **Workspaces have a view of their own** (`g w`, or the button in the rail), with search, sorting and the facts of each one.
+- **A banner while the app starts.** The window comes when it has something to show.
+
 ## 0.3.0 - 2026-12-28
 
 The faults that a full test of 0.2.0 found. The memory file is changed to the new version at the first start. 0.2.0 cannot open

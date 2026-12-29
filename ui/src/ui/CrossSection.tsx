@@ -6,12 +6,16 @@ import { css, readColours } from "../graph/colours";
 import { BANDS, bandOf, decayOf } from "../lib/clock";
 import { plainTitle } from "../lib/markdown-text";
 import { blockAt, planSection } from "../lib/section";
+import { clamp } from "../lib/fit";
 import { left } from "../lib/time";
 import { count, percent } from "../lib/text";
 import { nodesInView, now, onActivity, open } from "../state/app";
+import { pixelRatio } from "../state/scale";
 import { ground, reducedMotion } from "../state/settings";
+import { windowSize } from "./room";
 
-const ROOM = 300;
+/** A third of the window, and not less than what the text beside it needs. */
+const room = () => clamp(210, windowSize().height / 3, 640);
 /** In a layer, each type is a vein: its blocks are together, always in the same order. */
 const VEIN: readonly string[] = ENTRY_TYPES;
 
@@ -31,7 +35,7 @@ export function CrossSection() {
     stone.items.sort((x, y) => y.weight - x.weight);
     return [...bands, stone];
   });
-  const plan = createMemo(() => planSection(layers().map((l) => ({ count: l.items.length, stone: l.stone })), Math.max(60, width()), ROOM));
+  const plan = createMemo(() => planSection(layers().map((l) => ({ count: l.items.length, stone: l.stone })), Math.max(60, width()), room(), clamp(11, Math.floor(width() / 62), 26)));
   const worth = (n: GraphNode) => (n.kind === "page" ? 1 : decayOf(n.type, n.fresh_from, now()));
 
   onMount(() => {
@@ -46,7 +50,7 @@ export function CrossSection() {
   const draw = () => {
     frame = 0;
     if (!width()) return;
-    const ratio = devicePixelRatio || 1;
+    const ratio = pixelRatio();
     const p = plan();
     const [w, h] = [width(), p.height + 2];
     if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
@@ -86,7 +90,7 @@ export function CrossSection() {
     if (lit.size) ask();
   };
   const ask = () => (frame ||= requestAnimationFrame(draw));
-  createEffect(() => (plan(), layers(), ground(), ask()));
+  createEffect(() => (plan(), layers(), ground(), pixelRatio(), ask()));
   onCleanup(() => cancelAnimationFrame(frame));
   onCleanup(
     onActivity((a) => {
@@ -118,7 +122,7 @@ export function CrossSection() {
     <div class="section-figure" role="img" aria-label={`Items by age. ${layers().map((l) => `${l.name}: ${l.items.length}`).join(", ")}.`}>
       <div class="section-names" aria-hidden="true">
         <For each={layers()}>
-          {(l, i) => <span style={{ top: `${plan().layers[i()]?.y ?? 0}px` }} classList={{ none: !l.items.length }}><b>{l.name}</b> {l.items.length.toLocaleString("en")}</span>}
+          {(l, i) => <span style={{ top: `${plan().layers[i()]?.y ?? 0}px`, "line-height": `${Math.max(11, plan().size)}px` }} classList={{ none: !l.items.length }}><b>{l.name}</b> {l.items.length.toLocaleString("en")}</span>}
         </For>
       </div>
       <div ref={box} class="section-canvas">

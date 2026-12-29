@@ -6,7 +6,7 @@ import { fold } from "../../lib/fuzzy";
 import { wikiLinks } from "../../lib/links";
 import { excerpt } from "../../lib/markdown-text";
 import { DAY, toDateInput } from "../../lib/time";
-import { cites, type Db, emptyDb, graphEdges, makeDb, makeEntry, makeLargeDb, newId, random, readEntry, sourceCorrections, type StoredEntry, type StoredPage, usefulness } from "./data";
+import { cites, type Db, emptyDb, graphEdges, makeDb, makeEntry, makeLargeDb, makeManyDb, newId, random, readEntry, sourceCorrections, type StoredEntry, type StoredPage, usefulness } from "./data";
 
 class Refuse extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly hint: string, readonly details: unknown = null) {
@@ -27,7 +27,7 @@ interface Control {
 }
 export function mockFetch(mode: string): Fetch {
   const start = Date.now();
-  const db: Db = mode === "empty" ? emptyDb(start) : mode === "large" ? makeLargeDb(start) : makeDb(start);
+  const db: Db = mode === "empty" ? emptyDb(start) : mode === "large" ? makeLargeDb(start) : mode === "many" ? makeManyDb(start) : makeDb(start);
   const r = random(start % 100_000);
   const listeners = new Set<(a: Activity) => void>();
   let secretOf = "";
@@ -537,7 +537,7 @@ export function mockFetch(mode: string): Fetch {
             listen = (a) => c.enqueue(text.encode(`event: activity\ndata: ${JSON.stringify(a)}\n\n`));
             listeners.add(listen);
             beat = setInterval(() => c.enqueue(text.encode(": heartbeat\n\n")), 15_000);
-            if (mode !== "still") timer = setInterval(live, 4000);
+            if (mode !== "still" && mode !== "many") timer = setInterval(live, 4000);
             init.signal?.addEventListener("abort", () => (close(), c.error(new DOMException("Aborted", "AbortError"))));
           },
           cancel: () => void close(),

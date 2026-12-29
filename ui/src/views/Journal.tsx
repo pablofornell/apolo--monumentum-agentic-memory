@@ -48,7 +48,7 @@ export function EntryRow(props: { e: Entry; plain?: boolean }) {
           <span>{e().type}</span>
           <Show when={!workspace()}><span>{e().workspace}</span></Show>
           <span>{e().author}</span>
-          <span class="entry-excerpt">{excerpt(e().content, 90)}</span>
+          <span class="entry-excerpt">{excerpt(e().content, 180)}</span>
         </small>
       </div>
       <div class="entry-time">

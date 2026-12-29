@@ -1,15 +1,23 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the interface in the app can do: its two commands and the buttons of its title bar. All else goes through the server.",
+  "description": "What the interface in the app can do: its commands, the buttons of its title bar and the size of the interface. All else goes through the server.",
   "local": true,
   "windows": ["main"],
   "permissions": [
     "allow-connection",
     "allow-open-url",
+    "allow-ready",
+    "allow-shown",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "core:window:allow-current-monitor",
+    "core:window:allow-inner-size",
+    "core:window:allow-scale-factor",
+    "core:webview:allow-set-webview-zoom",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
   ]
 }

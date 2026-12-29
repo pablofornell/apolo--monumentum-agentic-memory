@@ -3,7 +3,7 @@ import { createEffect, createSignal, ErrorBoundary, For, Match, onCleanup, onMou
 import { dragBar, isDesktop, windowActions } from "../desktop";
 import { hostOf } from "../lib/server";
 import { ago } from "../lib/time";
-import { client, feed, link, now, phase, remote, retryLink, route, setWorkspace, workspace, workspaces } from "../state/app";
+import { client, feed, link, now, phase, remote, retryLink, route, workspace, workspaces } from "../state/app";
 import { Loading } from "../ui/controls";
 import { Dialog, DialogHost, openDialog } from "../ui/Dialog";
 import { Icon, Logo, Wordmark } from "../ui/icons";
@@ -14,7 +14,7 @@ import { toast, ToastHost } from "../ui/Toasts";
 import { TooltipHost } from "../ui/Tooltip";
 import { commands, NAV } from "./commands";
 import { Connect } from "./Connect";
-import { newWorkspace } from "./forms";
+import { rememberWay } from "./came";
 import Home from "./Home";
 import Agents from "./Agents"; // the first page uses parts of these two, so they are in the first bundle
 import Sessions from "./Sessions";
@@ -26,6 +26,7 @@ const Search = later(() => import("./Search"));
 const Review = later(() => import("./Review"));
 const Health = later(() => import("./Health"));
 const Settings = later(() => import("./Settings"));
+const Workspaces = later(() => import("./Workspaces"));
 const Palette = later(() => import("./Palette"));
 
 const [palette, setPalette] = createSignal(false);
@@ -59,7 +60,8 @@ export function Shell() {
 
 function Frame() {
   useKeys();
-  createEffect(() => (document.title = `${NAV.find((n) => n.view === route().view)?.name ?? "Search"} · ${workspace() ?? "Monumentum"}`));
+  rememberWay();
+  createEffect(() => (document.title = `${NAV.find((n) => n.view === route().view)?.name ?? (route().view === "workspaces" ? "Workspaces" : "Search")} · ${workspace() ?? "Monumentum"}`));
   return (
     <div class="app">
       <a class="skip" href="#stage" onClick={(e) => (e.preventDefault(), document.getElementById("stage")?.focus())}>Go to the content</a>
@@ -78,6 +80,7 @@ function Frame() {
               <Match when={route().view === "health"}><Health /></Match>
               <Match when={route().view === "agents"}><Agents /></Match>
               <Match when={route().view === "settings"}><Settings /></Match>
+              <Match when={route().view === "workspaces"}><Workspaces /></Match>
             </Switch>
           </Suspense>
         </Guard>
@@ -93,27 +96,15 @@ function Frame() {
 
 function Rail() {
   const held = () => workspaces().reduce((n, w) => n + (!workspace() || w.name === workspace() ? w.held : 0), 0);
-  const choose = (at: Element) =>
-    openMenu(
-      at,
-      [
-        { label: "All workspaces", checked: !workspace(), run: () => setWorkspace(null) },
-        null,
-        ...workspaces().map((w) => ({ label: w.name, aside: w.held ? `${w.held} to review` : undefined, checked: w.name === workspace(), run: () => setWorkspace(w.name) })),
-        null,
-        { label: "New workspace", icon: "plus" as const, run: newWorkspace },
-      ],
-      "Workspace",
-    );
   return (
     <nav class="rail" aria-label="Main">
       <a class="rail-name" href="#/home" aria-label="Monumentum, home"><Logo /><Wordmark /></a>
       <button type="button" class="rail-search" onClick={() => setPalette(true)} aria-label="Search" data-tip="Search and commands" data-keys={`${mod} K`}>
         <Icon name="search" /><span>Search</span><kbd>{mod} K</kbd>
       </button>
-      <button type="button" class="rail-workspace" aria-haspopup="menu" aria-label={`Workspace: ${workspace() ?? "all"}`} data-tip="Workspace" onClick={(e) => choose(e.currentTarget)}>
-        <i class="workspace-sign" classList={{ all: !workspace() }} aria-hidden="true">{workspace()?.[0] ?? ""}</i><span>{workspace() ?? "All workspaces"}</span><Icon name="down" size={10} />
-      </button>
+      <a class="rail-workspace" href="#/workspaces" aria-current={route().view === "workspaces" ? "page" : undefined} aria-label={`Workspace: ${workspace() ?? "all"}`} data-tip={workspace() ?? "All workspaces"} data-keys="g w">
+        <i class="workspace-sign" classList={{ all: !workspace() }} aria-hidden="true">{workspace()?.[0] ?? ""}</i><span>{workspace() ?? "All workspaces"}</span><Icon name="right" size={10} />
+      </a>
       <ul class="rail-nav">
         <For each={NAV}>
           {(n) => (
@@ -204,6 +195,7 @@ export function help() {
             <div><dt>Move in a list</dt><dd><kbd>↑ ↓</kbd> <kbd>j k</kbd></dd></div>
             <div><dt>Pin, verify an entry</dt><dd><kbd>p</kbd> <kbd>v</kbd></dd></div>
             <div><dt>Graph: move, zoom, all in view</dt><dd><kbd>arrows</kbd> <kbd>+ −</kbd> <kbd>0</kbd></dd></div>
+            <Show when={isDesktop}><div><dt>Interface: larger, smaller, automatic</dt><dd><kbd>{mod} +</kbd> <kbd>{mod} −</kbd> <kbd>{mod} 0</kbd></dd></div></Show>
             <div><dt>Save in the editor</dt><dd><kbd>{mod} S</kbd></dd></div>
           </dl>
         </section>

@@ -1,6 +1,7 @@
 //! The window: the interface of `ui`, with the server of the local memory in the same process.
 
 use crate::local::{Endpoint, Local};
+use crate::splash::{self, Splash};
 use monumentum_server::{DEFAULT_BIND, data_dir, init_logging};
 use std::process::ExitCode;
 use tauri::webview::NewWindowResponse;
@@ -8,7 +9,7 @@ use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewWindowBuilder};
 use tauri_plugin_window_state::StateFlags;
 use tokio::sync::OnceCell;
 
-const MAIN: &str = "main";
+pub const MAIN: &str = "main";
 
 /// The server of the window. It starts one time; a start that fails can be tried again.
 #[derive(Default)]
@@ -43,10 +44,12 @@ pub fn run() -> ExitCode {
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .with_denylist(&[splash::LABEL])
                 .build(),
         )
         .manage(Memory::default())
-        .invoke_handler(tauri::generate_handler![connection, open_url])
+        .manage(Splash::default())
+        .invoke_handler(tauri::generate_handler![connection, open_url, splash::ready, splash::shown])
         .setup(|app| {
             stop_on_signal(app.handle().clone())?;
             let handle = app.handle().clone();
@@ -57,6 +60,8 @@ pub fn run() -> ExitCode {
                 }
             });
             open_window(app.handle())?;
+            // The last one: its limit of time needs the main window.
+            splash::open(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -64,10 +69,12 @@ pub fn run() -> ExitCode {
         Ok(app) => {
             app.run(|app, event| {
                 // All ways to end come here: the close of the window and a stop from the system.
-                if let RunEvent::Exit = event
-                    && let Some(local) = app.state::<Memory>().0.get()
-                {
-                    tauri::async_runtime::block_on(local.stop());
+                if let RunEvent::Exit = event {
+                    // The plugin for the window wrote its file just before.
+                    app.state::<Splash>().at_exit();
+                    if let Some(local) = app.state::<Memory>().0.get() {
+                        tauri::async_runtime::block_on(local.stop());
+                    }
                 }
             });
             ExitCode::SUCCESS
@@ -103,6 +110,7 @@ fn has_display() -> bool {
     true
 }
 
+/// It stays hidden until `splash::ready`.
 fn open_window(app: &AppHandle) -> tauri::Result<()> {
     let config = app.config().app.windows.iter().find(|w| w.label == MAIN).ok_or(tauri::Error::WindowNotFound)?;
     WebviewWindowBuilder::from_config(app, config)?
@@ -114,6 +122,9 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn focus(app: &AppHandle) {
+    if !app.state::<Splash>().is_over() {
+        return; // The window comes in a moment.
+    }
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = window.unminimize();
         let _ = window.show();
@@ -155,7 +166,7 @@ fn stop_on_signal(app: AppHandle) -> std::io::Result<()> {
 }
 
 /// The pages that the window can show: the interface in the app.
-fn inside(url: &Url) -> bool {
+pub fn inside(url: &Url) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         // Windows uses this form. `localhost:5173` is the server of `cargo tauri dev`.

@@ -24,7 +24,7 @@ cd "$(dirname "$0")/.."
 
 BIN=${BIN:-target/release/monumentum}
 SHOTS=${SHOTS:-test-results/desktop}
-STEPS=14
+STEPS=15
 
 step() { echo "[$1/$STEPS] $2"; }
 failed=0
@@ -56,10 +56,11 @@ step 2 "clean home folder"
 TMP=$(mktemp -d)
 APP_PID=""
 XVFB_PID=""
+XVFB_4K_PID=""
 OTHER_PID=""
 EVENTS_PID=""
 cleanup() {
-  for pid in "$APP_PID" "$OTHER_PID" "$EVENTS_PID"; do
+  for pid in "$APP_PID" "$OTHER_PID" "$EVENTS_PID" "$XVFB_4K_PID"; do
     if [ -n "$pid" ]; then kill -KILL "$pid" 2>/dev/null || true; fi
   done
   if [ -n "$XVFB_PID" ]; then kill "$XVFB_PID" 2>/dev/null || true; fi
@@ -195,6 +196,12 @@ stop_app() { # stop_app <message>
 
 step 5 "the window of an empty memory"
 start_app first
+has_banner() { xdotool search --onlyvisible --name '^Monumentum \(starting\)$' >/dev/null 2>&1; }
+check "the banner shows first" wait_for 20 has_banner
+check "the window waits behind it" test -z "$(window_id)"
+sleep 1
+import -window root "$SHOTS/banner.png"
+check "the banner has a picture" test "$(convert "$SHOTS/banner.png" -format '%k' info:)" -gt 40
 check "the window shows" wait_for 30 has_window
 # From the first moment on, nothing that is bright can show.
 brightest=0
@@ -562,9 +569,45 @@ kill -TERM "$OTHER_PID"
 wait "$OTHER_PID" 2>/dev/null || true
 OTHER_PID=""
 
-step 14 "nothing stays, and the logs are clean"
+step 14 "a 4K screen: a larger interface, and the keys and the wheel that change it"
+export DISPLAY=:98
+Xvfb "$DISPLAY" -screen 0 3840x2160x24 >"$TMP/xvfb-4k.log" 2>&1 &
+XVFB_4K_PID=$!
+wait_for 10 xdotool getdisplaygeometry >/dev/null 2>&1
+rm -rf -- "$TMP/config/dev.prometeo.monumentum" # the place of the window, so that this is a first start
+start_app large
+check "the window shows" wait_for 30 has_window
+check "the interface is there" wait_for 30 ui_ready large
+sleep 5
+geometry
+check "the first window is larger there: 2880x1800 (got ${WIDTH}x${HEIGHT})" test "${WIDTH}x${HEIGHT}" = 2880x1800
+shot size-automatic
+# The line below the title bar is at 30 px and grows with the interface.
+xdotool windowfocus "$(window_id)" mousemove $((X + 700)) $((Y + 20)) click 1
+sleep 0.5
+xdotool key ctrl+minus
+sleep 2.5
+shot size-minus
+check "Ctrl and - make it smaller" differ size-automatic size-minus
+xdotool key ctrl+0
+sleep 2.5
+shot size-zero
+xdotool mousemove $((X + WIDTH / 2)) $((Y + HEIGHT / 2))
+xdotool keydown ctrl click 5 keyup ctrl
+sleep 2.5
+shot size-wheel
+check "Ctrl and 0 change it again" differ size-minus size-zero
+same() { ! differ "$1" "$2"; }
+check "it is the automatic size" same size-automatic size-zero
+check "Ctrl and the wheel make it smaller" differ size-zero size-wheel
+stop_app "on a 4K screen"
+kill "$XVFB_4K_PID" 2>/dev/null || true
+XVFB_4K_PID=""
+export DISPLAY=:97
+
+step 15 "nothing stays, and the logs are clean"
 check "no process of the app or of its web view lives" wait_for 5 nothing_left
-LOGS=("$TMP"/{first,second,third,choose,reopen,again,beside,free}.log)
+LOGS=("$TMP"/{first,second,third,choose,reopen,again,beside,free,large}.log)
 if grep -n -B3 -i -E 'panic|error|warn|refused to|content security' "${LOGS[@]}"; then
   echo "  note: the lines above need a look"
 fi

@@ -42,6 +42,10 @@ export function MenuHost() {
     dialog.style.minWidth = `${Math.min(m.at.width, 340)}px`;
     dialog.querySelector(".active")?.scrollIntoView({ block: "nearest" });
   });
+  const choose = (i: number) => {
+    setActive(i);
+    dialog.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
+  };
   let typed = "";
   let timer = 0;
   const onKey = (e: KeyboardEvent) => {
@@ -51,8 +55,7 @@ export function MenuHost() {
       let i = e.key === "Home" ? -1 : e.key === "End" ? items.length : active();
       do i = (i + step + items.length) % items.length;
       while (!usable(i));
-      setActive(i);
-      dialog.querySelectorAll("[data-i]").forEach((el) => (el as HTMLElement).dataset.i === String(i) && el.scrollIntoView({ block: "nearest" }));
+      choose(i);
     } else if (e.key === "Enter" || e.key === " ") {
       const x = items[active()];
       if (x && !x.disabled) close(x);
@@ -61,8 +64,10 @@ export function MenuHost() {
       typed += e.key.toLowerCase();
       clearTimeout(timer);
       timer = window.setTimeout(() => (typed = ""), 600);
-      const i = items.findIndex((x, n) => usable(n) && x!.label.toLowerCase().startsWith(typed));
-      if (i >= 0) setActive(i);
+      const at = (fits: (label: string) => boolean) => items.findIndex((x, n) => usable(n) && fits(x!.label.toLowerCase()));
+      const start = at((l) => l.startsWith(typed));
+      const i = start >= 0 ? start : at((l) => l.includes(typed));
+      if (i >= 0) choose(i);
     } else return;
     e.preventDefault();
     e.stopPropagation();

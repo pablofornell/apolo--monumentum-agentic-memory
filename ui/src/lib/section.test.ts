@@ -8,6 +8,12 @@ describe("the cross-section", () => {
     expect(small.size).toBe(11);
     expect(large.size).toBeLessThan(5);
   });
+  it("can have larger blocks, but only if all of them fit", () => {
+    expect(planSection([{ count: 40 }, { count: 90 }], 1400, 400, 20).size).toBe(20);
+    const full = planSection([{ count: 900 }, { count: 4000 }], 1400, 400, 20);
+    expect(full.size).toBeLessThan(11);
+    expect(full.height).toBeLessThanOrEqual(400);
+  });
   it("fits in the height if it is possible, and layers never touch", () => {
     const p = planSection([{ count: 120 }, { count: 0 }, { count: 300 }, { count: 26, stone: true }], 500, 220);
     expect(p.height).toBeLessThanOrEqual(220);

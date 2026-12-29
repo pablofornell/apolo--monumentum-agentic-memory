@@ -38,6 +38,14 @@
   --bar: 0px; /* the bar of the window: only the desktop app has it */
   --head: 48px;
 
+  /* How the views share the window. Each one grows with it, and has the same size at 1440 px as before. Text does not grow: --text. */
+  --list: clamp(300px, 26.4vw, 380px); /* the list beside an item */
+  --tree: max(clamp(264px, 20.9vw, 300px), min(calc(264px * var(--k)), 34vw)); /* the pages */
+  --side: minmax(230px, 300px); /* the context of an item */
+  --sheet: 1060px; /* health, agents, settings, search, workspaces */
+  --text: 720px; /* a column of text: about 75 characters in a paragraph of a page */
+  --graph-side: min(clamp(380px, 20vw, 560px), 45%);
+
   --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
   --fast: 120ms;
   --slow: 420ms;
@@ -47,6 +55,17 @@
   --faint: color-mix(in srgb, var(--ink) 9%, transparent);
   --wash: color-mix(in srgb, var(--ink) 4.5%, transparent);
   --dim: color-mix(in srgb, var(--ink) 67%, var(--bg));
+}
+
+@media (min-width: 1441px) {
+  :root {
+    --list: min(calc(380px + (100vw - 1440px) * 0.2), 720px);
+    --tree: min(calc(300px + (100vw - 1440px) * 0.15), 560px);
+    --sheet: min(calc(1060px + (100vw - 1440px) * 0.85), 2200px);
+  }
+}
+@media (min-width: 1660px) {
+  :root { --rail: 224px; --side: clamp(300px, 18vw, 400px); --text: 760px; }
 }
 
 /* Grounds: three stones. */

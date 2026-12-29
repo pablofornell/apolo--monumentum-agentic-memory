@@ -34,17 +34,47 @@ const VERB: Record<Action, string> = {
 /** Actions that change the memory are strong, the others are quiet. */
 const QUIET = new Set<Action>(["open", "close", "search", "read", "context"]);
 
+const verbOf = ({ action, items }: Activity) => {
+  if (action !== "delete") return VERB[action] ?? action;
+  return !items.length ? "deleted the workspace" : items.length > 1 ? "deleted" : items[0]!.startsWith("p_") ? "deleted a page" : "deleted an entry";
+};
+const isWhole = (a: Activity) => a.action === "delete" && !a.items.length;
+/** The server gives the title of the item as the text. The link below shows it already. */
+const isNamed = (a: Activity) => a.items.some((id) => index().byId.get(id)?.title === a.text);
+
+const LISTS = new Set<Action>(["search", "context", "close"]);
+const hasLink = (a: Activity) => a.items.length === 1 && !LISTS.has(a.action);
+/** The height of an `ActivityLine` at a text size of 100%, with the name of its day. The same numbers are in `views.css`. */
+export const lineHeight = (a: Activity, day: boolean) => (hasLink(a) ? 47 : 27) + (day ? 30 : 0);
+/** An activity in one line, and its item in a second one. Long texts end with "…", so the height is always known. */
+export function ActivityLine(props: { a: Activity; day?: string; last?: boolean }) {
+  const a = () => props.a;
+  return (
+    <li class="activity brief" classList={{ quiet: QUIET.has(a().action), linked: hasLink(a()), last: props.last }}>
+      <Show when={props.day}><h3 class="live-day">{props.day}</h3></Show>
+      <time dateTime={new Date(a().at).toISOString()}>{clockTime(a().at)}</time>
+      <i class="activity-node" aria-hidden="true" />
+      <p>
+        {/* The spaces are for a screen reader and for a copy: the gaps of the line come from its style. */}
+        <b>{a().actor}</b>{" "}
+        <span>{verbOf(a())}</span>{" "}
+        <Show when={isWhole(a())}><b>{a().workspace}</b></Show>
+        <Show when={a().action === "hold"}><span class="tag alert" data-tip="It waits for a person">waits</span>{" "}</Show>
+        <q>{a().text && !(hasLink(a()) && isNamed(a())) ? a().text : ""}</q>{" "}
+        {/* The words of a search tell more than its number of items, and there is not room for both. */}
+        <Show when={a().items.length && !hasLink(a()) && !a().text}><span class="dim">{count(a().items.length, "item")}</span>{" "}</Show>
+        <Show when={!workspace() && !isWhole(a())}><span class="activity-place dim">{a().workspace}</span></Show>
+      </p>
+      <Show when={hasLink(a())}><ItemLink id={a().items[0]!} /></Show>
+    </li>
+  );
+}
+
 export function ActivityRow(props: { a: Activity; session?: boolean; from?: string }) {
   const a = () => props.a;
   const many = () => a().items.length > (props.session ? 12 : 1) || (["search", "context", "close"].includes(a().action) && !props.session);
-  const verb = () => {
-    const { action, items } = a();
-    if (action !== "delete") return VERB[action] ?? action;
-    return !items.length ? "deleted the workspace" : items.length > 1 ? "deleted" : items[0]!.startsWith("p_") ? "deleted a page" : "deleted an entry";
-  };
-  const wholeWorkspace = () => a().action === "delete" && !a().items.length;
-  /** The server gives the title of the item as the text. The link below shows it already. */
-  const named = () => !many() && a().items.some((id) => index().byId.get(id)?.title === a().text);
+  const wholeWorkspace = () => isWhole(a());
+  const named = () => !many() && isNamed(a());
   return (
     <li class="activity" classList={{ quiet: QUIET.has(a().action) }}>
       <time dateTime={new Date(a().at).toISOString()}>{props.from ?? clockTime(a().at)}</time>
@@ -52,7 +82,7 @@ export function ActivityRow(props: { a: Activity; session?: boolean; from?: stri
       <div>
         <p>
           <Show when={!props.session}><b>{a().actor}</b> </Show>
-          {verb()}
+          {verbOf(a())}
           <Show when={wholeWorkspace()}> <b>{a().workspace}</b></Show>
           <Show when={a().action === "hold"}><span class="tag alert">waits for a person</span></Show>
           <Show when={a().text && !named()}> <q>{a().text}</q></Show>

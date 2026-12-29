@@ -150,9 +150,10 @@ export function comment(p: { title: string; lead: JSX.Element; label: string; hi
   });
 }
 
-export function newWorkspace() {
+/** `start`: a name that the person typed already. `done`: what comes after it. */
+export function newWorkspace(start = "", done?: (name: string) => void) {
   openDialog((close) => {
-    const [name, setName] = createSignal("");
+    const [name, setName] = createSignal(start);
     const [purpose, setPurpose] = createSignal("");
     const clean = () => toWorkspaceName(name());
     return (
@@ -164,7 +165,8 @@ export function newWorkspace() {
         send={async () => {
           const w = await api().createWorkspace(clean(), purpose().trim());
           refresh();
-          setWorkspace(w.name);
+          if (done) done(w.name);
+          else setWorkspace(w.name);
           toast(`The workspace ${w.name} is there.`);
         }}
       >

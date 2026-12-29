@@ -7,7 +7,7 @@ import { serve } from "./serve.mjs";
 
 const out = new URL("../test-results/flows/", import.meta.url).pathname;
 await mkdir(out, { recursive: true });
-const { base, close } = await serve();
+const { base, close } = await serve(process.env.DIST);
 const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 const says = (p, t) => expect(p.locator(".toast", { hasText: t }).first()).toBeVisible();
 const button = (p, name) => p.getByRole("button", { name, exact: true }).first();
@@ -16,6 +16,8 @@ const visit = async (p, hash) => { await p.evaluate((h) => void (location.hash =
 /** Another agent writes an entry. `write`: and this page gets no event about it. */
 const write = (p, title) => p.evaluate((t) => { const { db } = mock; const like = db.entries.find((e) => e.workspace === "atlas-api" && e.type === "note"); const now = Date.now(); db.entries.push({ ...like, id: `e_${Math.random().toString(36).slice(2, 12).padEnd(10, "0")}`, title: t, content: "Written by another agent.", topic: null, superseded_by: null, expires_at: null, history: [], created_at: now, updated_at: now, fresh_from: now }); return db.entries.at(-1).id; }, title);
 const saved = async (p, title) => { const id = await write(p, title); await p.evaluate((x) => mock.act({ workspace: "atlas-api", action: "save", items: [x] }), id); };
+/** Chooses a workspace as a person does: the button in the rail, a part of the name, Enter. */
+const pick = async (p, name) => { await p.locator(".rail-workspace").click(); await p.getByLabel("Find a workspace").fill(name); await expect(p.locator('#workspaces [aria-selected="true"]')).toContainText(name); await p.keyboard.press("Enter"); await expect(p.locator(".rail-workspace")).toContainText(name); };
 const pageId = (p, address) => p.evaluate((a) => mock.db.pages.find((x) => x.address === a).id, address);
 const FLOWS = {
   async "save an entry, then pin, verify and give it an end"(p) {
@@ -167,7 +169,8 @@ const FLOWS = {
     const ask = async () => { await button(p, "More actions").click(); await p.locator(".menu-item", { hasText: "Delete for ever" }).click(); };
     await ask();
     await expect(dialog).toContainText("Nothing brings it back");
-    await expect(dialog.locator(".removal-list a")).toHaveCount(1);
+    // What stays: the page that cites it, and the correction about it.
+    await expect(dialog.locator(".removal-list a")).toHaveText(["When backups run", "The NAS starts its own jobs at 04:00"]);
     await expect(button(dialog, "Cancel")).toBeFocused();
     // The keys that end a dialog do not delete.
     for (const key of ["Enter", "Escape", "Control+Enter"]) {
@@ -233,8 +236,7 @@ const FLOWS = {
   },
   async "delete a workspace for ever"(p) {
     await p.evaluate(() => { localStorage.setItem("monumentum.draft.new", JSON.stringify({ workspace: "lumen-web" })); localStorage.setItem("monumentum.draft.new at a/b", JSON.stringify({ workspace: "atlas-api" })); });
-    await p.locator(".rail-workspace").click();
-    await p.locator(".menu-item", { hasText: "lumen-web" }).click();
+    await pick(p, "lumen-web");
     await visit(p, "#/settings/shared");
     await expect(p.locator(".lifetimes")).toBeVisible();
     await expect(button(p, "Delete the workspace")).toHaveCount(0);
@@ -256,8 +258,11 @@ const FLOWS = {
     await says(p, "You see all workspaces now");
     await expect(p.locator(".toast")).toHaveCount(1);
     await expect(p.locator(".rail-workspace")).toContainText("All workspaces");
-    await expect(p.locator(".workspace-list li", { hasText: "lumen-web" })).toHaveCount(0);
-    await expect(p.locator(".workspace-list [aria-current]")).toBeFocused();
+    await expect(p.locator(".workspace-title")).not.toContainText("lumen-web");
+    await expect(button(p, "Change")).toBeFocused();
+    await visit(p, "#/workspaces");
+    await expect(p.locator(".ws-row", { hasText: "atlas-api" })).toHaveCount(1);
+    await expect(p.locator(".ws-row", { hasText: "lumen-web" })).toHaveCount(0);
     for (const v of ["home", "journal", "knowledge", "review", "sessions", "health"]) { await visit(p, `#/${v}`); await expect(p.locator(".failure")).toHaveCount(0); }
     expect(await p.evaluate(() => mock.seen.filter((x) => x.includes("lumen-web")))).toEqual(["/workspaces/lumen-web"]);
     expect(await p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("monumentum.draft")))).toEqual(["monumentum.draft.new at a/b"]);
@@ -285,12 +290,118 @@ const FLOWS = {
     await expect(p.locator(".notice.alert")).toContainText("Somebody deleted this page");
     await expect(p.locator(".cm-content")).toContainText("My own words.");
     await visit(p, "#/home");
-    await p.locator(".rail-workspace").click();
-    await p.locator(".menu-item", { hasText: "harbor-infra" }).click();
+    await pick(p, "harbor-infra");
     await gone({ workspace: "harbor-infra" });
     await says(p, "The workspace harbor-infra was deleted");
     await expect(p.locator(".rail-workspace")).toContainText("All workspaces");
     await expect(p.locator(".live")).toContainText("deleted the workspace harbor-infra");
+  },
+  async "workspaces: find one of many with the keyboard, and come back to the same view"(p) {
+    const box = p.getByLabel("Find a workspace");
+    const chosen = p.locator('#workspaces [aria-selected="true"]');
+    await visit(p, "#/journal?type=lesson");
+    await p.keyboard.press("g");
+    await p.keyboard.press("w");
+    await expect(box).toBeFocused();
+    await expect(p.locator(".rail-workspace")).toHaveAttribute("aria-current", "page");
+    await expect(p.locator(".rail-nav [aria-current]")).toHaveCount(0);
+    await expect(p.locator(".search-info")).toContainText("124 workspaces");
+    // Only what is in view is in the page.
+    expect(await p.locator("#workspaces [role=option]").count()).toBeLessThan(40);
+    await expect(chosen).toContainText("All workspaces");
+    for (let i = 0; i < 30; i++) await p.keyboard.press("ArrowDown");
+    await expect(chosen).toBeInViewport();
+    await expect(box).toHaveAttribute("aria-activedescendant", "workspaces-30");
+    // Escape changes nothing.
+    await p.keyboard.press("Escape");
+    await expect(p).toHaveURL(/#\/journal\?type=lesson$/);
+    await expect(p.locator(".rail-workspace")).toContainText("All workspaces");
+    // A choice keeps the view and its filter.
+    await pick(p, "kestrel-api");
+    await expect(p).toHaveURL(/#\/journal\?type=lesson$/);
+    await p.goBack();
+    await expect(p).not.toHaveURL(/workspaces/);
+    // An open item of a different workspace does not stay.
+    const e = await p.evaluate(() => mock.db.entries.find((x) => x.workspace === "atlas-api" && x.type === "lesson").id);
+    await visit(p, `#/journal/${e}`);
+    await pick(p, "juno-web");
+    await expect(p).toHaveURL(/#\/home$/);
+    // The names match also by a part of the letters, and nothing is a state too.
+    await p.locator(".rail-workspace").click();
+    await box.fill("zzzz");
+    await expect(p.locator(".workspaces .empty")).toContainText('No workspace matches "zzzz"');
+    await p.keyboard.press("Enter");
+    await expect(p).toHaveURL(/#\/workspaces$/);
+    await button(p.locator(".workspaces .empty"), "New workspace").click();
+    const dialog = p.locator("dialog[open].dialog");
+    await expect(dialog.locator("input").first()).toHaveValue("zzzz");
+    await p.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await box.fill("");
+    // Order, and it stays for the next time.
+    await p.getByRole("radio", { name: "Name" }).click();
+    await expect(p.locator("#workspaces .ws-row").nth(1)).toContainText("apolo-api");
+    await p.reload();
+    await expect(p.getByRole("radio", { name: "Name" })).toHaveAttribute("aria-checked", "true");
+    await expect(chosen).toContainText("juno-web");
+    await box.fill("invoice-archive");
+    await p.locator(".ws-row", { hasText: "delta--" }).getByRole("button").click();
+    await expect(p).toHaveURL(/#\/settings\/delta--/);
+  },
+  async "workspaces: the settings of one, without a change of the view"(p) {
+    await visit(p, "#/settings/atlas-api");
+    await button(p, "Change").click();
+    await expect(p.locator(".ws-row", { hasText: "All workspaces" })).toHaveCount(0);
+    await p.getByLabel("Find a workspace").fill("lumen");
+    await p.keyboard.press("Enter");
+    await expect(p).toHaveURL(/#\/settings\/lumen-web$/);
+    await expect(p.locator(".workspace-title")).toContainText("lumen-web");
+    await expect(p.locator(".rail-workspace")).toContainText("All workspaces");
+    await button(p, "Change").click();
+    await p.keyboard.press("Escape");
+    await expect(p).toHaveURL(/#\/settings\/lumen-web$/);
+    await button(p, "Open").click();
+    await expect(p.locator(".rail-workspace")).toContainText("lumen-web");
+  },
+  async "home: the log ends with a whole row, at each height"(p) {
+    const log = p.locator(".live > .timeline");
+    /** The last row that shows, against the end of the box. */
+    const cut = () => log.evaluate((el) => { const last = el.lastElementChild.getBoundingClientRect(); return last.bottom - el.getBoundingClientRect().bottom; });
+    for (const [width, height] of [[1440, 900], [1440, 700], [1280, 720], [960, 600], [900, 600], [2048, 1122], [2560, 1440], [390, 844]]) {
+      await p.setViewportSize({ width, height });
+      await p.waitForTimeout(200);
+      expect(await cut(), `${width}x${height}`).toBeLessThanOrEqual(1);
+      expect(await log.locator(".activity").count(), `${width}x${height}`).toBeGreaterThan(1);
+      const home = await p.locator(".home").evaluate((el) => [el.scrollHeight, el.clientHeight, el.scrollWidth - el.clientWidth]);
+      expect(home[2], `${width}x${height}`).toBe(0);
+      // On a wide window the page has no scroll at all.
+      if (width >= 2048) expect(home[0], `${width}x${height}`).toBeLessThanOrEqual(home[1] + 1);
+    }
+    await p.setViewportSize({ width: 1440, height: 900 });
+    await p.waitForTimeout(300);
+    const few = await log.locator(".activity").count();
+    await button(p, "Show older").click();
+    await expect.poll(() => log.locator(".activity").count()).toBeGreaterThan(few + 10);
+    await button(p, "Show less").click();
+    await expect(log.locator(".activity")).toHaveCount(few);
+    // Many new events push the first rows out of the overview. The log keeps them, without a hole.
+    await button(p, "Show older").click();
+    await p.waitForTimeout(300);
+    const before = await log.locator(".activity").count();
+    for (let i = 0; i < 6; i++) await saved(p, `Event ${i}`);
+    await p.waitForTimeout(2200);
+    await expect.poll(() => log.locator(".activity").count()).toBeGreaterThanOrEqual(before + 6);
+  },
+  async "the choice of a workspace keeps a typed purpose"(p) {
+    await visit(p, "#/settings/atlas-api");
+    await p.getByLabel("Purpose").fill("Not saved yet");
+    await button(p, "Change").click();
+    await p.locator(".workspaces").waitFor();
+    await p.locator(".palette-foot").click();
+    await p.keyboard.press("Escape");
+    await expect(p.getByLabel("Purpose")).toHaveValue("Not saved yet");
+    await button(p, "Cancel").click();
+    await expect(p.getByLabel("Purpose")).not.toHaveValue("Not saved yet");
   },
   async "a page with a corrected source, and the two ways to end it"(p) {
     const id = await pageId(p, "backups/schedule");
@@ -412,8 +523,9 @@ const FLOWS = {
     await visit(p, "#/settings/atlas-api");
     const purpose = p.getByLabel("Purpose");
     await purpose.fill("My new purpose");
+    const written = Number.parseInt((await p.locator(".workspace-title small").textContent()).replace(",", ""), 10);
     await saved(p, "Somebody else");
-    await expect(p.locator(".workspace-list li", { hasText: "atlas-api" })).toContainText("written");
+    await expect(p.locator(".workspace-title")).toContainText(`${written + 1} entries written`);
     await p.waitForTimeout(900);
     await expect(purpose).toHaveValue("My new purpose");
     await button(p, "Save the purpose").click();
@@ -706,7 +818,7 @@ const FLOWS = {
   },
 };
 /** What a flow needs before the page starts. */
-const MODES = { "edit a page, while": "rival", "approve a proposal about an old text": "rival", "a wrong key": "denied", "a reader has": "reader", "large:": "large" };
+const MODES = { "edit a page, while": "rival", "approve a proposal about an old text": "rival", "a wrong key": "denied", "a reader has": "reader", "large:": "large", "workspaces: find": "many" };
 const BEFORE = {
   "events that connect late": () => (globalThis.mock = { failEvents: 3 }),
   "desktop:": () => {
@@ -717,7 +829,8 @@ const BEFORE = {
 const of = (all, name) => Object.entries(all).find(([start]) => name.startsWith(start))?.[1];
 const only = process.argv[2];
 let bad = 0;
-for (const [name, run] of Object.entries(FLOWS).filter(([n]) => !only || n.includes(only))) {
+const queue = Object.entries(FLOWS).filter(([n]) => !only || n.includes(only));
+async function check([name, run]) {
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
   if (of(BEFORE, name)) await page.addInitScript(of(BEFORE, name));
   page.setDefaultTimeout(8000);
@@ -738,6 +851,10 @@ for (const [name, run] of Object.entries(FLOWS).filter(([n]) => !only || n.inclu
   }
   await page.context().close();
 }
+// Each flow has its own page and its own data, so some run side by side. PARALLEL=1: one after the other.
+await Promise.all(Array.from({ length: Number(process.env.PARALLEL ?? 4) }, async () => {
+  for (let next; (next = queue.shift()); ) await check(next);
+}));
 await browser.close();
 close();
 process.exit(bad ? 1 : 0);

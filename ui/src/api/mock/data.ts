@@ -389,6 +389,55 @@ export function makeLargeDb(now: number): Db {
   return db;
 }
 
+/**
+ * What a person has after a year with agents: about 120 workspaces, most of them quiet, some with long names. The log
+ * has long texts, so that nothing in the interface depends on short ones.
+ */
+export function makeManyDb(now: number): Db {
+  const r = random(19);
+  const db = makeDb(now);
+  const whose = ["apolo", "borealis", "cobalt", "delta", "ember", "fjord", "gemini", "helios", "iris", "juno", "kestrel", "lyra"];
+  const what = ["api", "web", "infra", "mobile", "cli", "etl", "docs", "worker", "reports", "auth"];
+  const does = ["The public API", "The web app", "Servers, DNS and backups", "The app for phones", "The command line", "Imports for the night", "The manual for customers", "Jobs in the background", "Reports for the end of the month", "Sign-in and keys"];
+  const verbs = ["Limits of", "Order of", "Why we changed", "Failures of", "Size of", "Tests for", "Owner of"];
+  const things = ["the queue", "the cache", "the retry", "the schema", "the deploy", "the token", "the index", "the backup", "the parser"];
+  const types: EntryType[] = ["decision", "fact", "note", "note", "note", "step", "step", "lesson", "attempt", "summary", "preference"];
+  for (const [a, own] of whose.entries())
+    for (const [b, part] of what.entries()) {
+      const name = a === 3 && b === 1 ? "delta--customer-portal-and-invoice-archive-for-the-north-region" : `${own}-${part}`;
+      const quiet = r.next() ** 2 * 200;
+      db.workspaces.push({ name, purpose: r.chance(0.15) ? "" : `${does[b]!} of ${own[0]!.toUpperCase()}${own.slice(1)}.${r.chance(0.2) ? " A change on production needs a person, and each release has a list of steps that the agents must follow in the same order." : ""}`, lifetimes: {}, created_at: now - (quiet + 5 + r.int(200)) * DAY });
+      // Some are new and empty, some are very large.
+      const size = r.chance(0.08) ? 0 : 2 + Math.floor(r.next() ** 4 * 90);
+      for (let i = 0; i < size; i++) {
+        const e = makeEntry(r, { workspace: name, type: r.pick(types), title: `${r.pick(verbs)} ${r.pick(things)}`, content: "Invented text for a memory with many workspaces.", at: now - (quiet + r.next() * 60) * DAY });
+        db.entries.push(e);
+      }
+      for (let i = 0; i < Math.floor(size / 7); i++) {
+        const at = now - (quiet + r.next() * 60) * DAY;
+        const title = `${r.pick(verbs)} ${r.pick(things)}`;
+        const p: StoredPage = { id: newId(r, "p_"), workspace: name, address: `notes/page-${i + 1}`, type: "guide", title, body: `${title}.\n`, status: "stable", revision: 1, protected: false, pinned: false, verified_by: null, verified_at: null, superseded_by: null, author: r.pick(AGENTS), author_kind: "agent", created_at: at, updated_at: at, for: 1, against: 1, used_count: r.int(4), misleading_count: 0, corrected_count: 0, sources: [], history: [] };
+        p.history.push({ revision: 1, title, type: p.type, status: p.status, body: p.body, author: p.author, author_kind: "agent", change: null, at });
+        db.pages.push(p);
+        if (r.chance(0.12)) db.changes.push({ id: newId(r, "c_"), workspace: name, author: r.pick(AGENTS), author_kind: "agent", session: null, note: `Retire the page about ${r.pick(things)}, because the guide of the project says the same with more numbers and with the reasons`, created_at: at, state: "held", held_because: ["protected"], operations: [{ op: "retire_page", address: p.address, base_revision: 1 }], fingerprint: p.id.repeat(5).slice(0, 64), decided_by: null, decided_at: null, comment: null, erased: false, diffs: [{ address: p.address, before: { title, body: p.body, status: "stable" }, after: { title, body: p.body, status: "deprecated" } }] });
+      }
+    }
+  db.changes.sort((a, b) => b.created_at - a.created_at);
+  // The newest events: a long name of an agent, of a workspace and of a search, and a proposal that waits.
+  const long = db.workspaces.find((w) => w.name.startsWith("delta--"))!.name;
+  const wide = makeEntry(r, { workspace: long, type: "lesson", title: "The import of the invoices from the north region stops without a message when one line has a comma in the name of the customer", content: "Put the name between quotes.", at: now - 3 * MINUTE });
+  db.entries.push(wide);
+  const held = db.changes.find((c) => c.state === "held")!;
+  const page = db.pages.find((p) => p.workspace === "atlas-api")!;
+  const log = (minutes: number, actor: string, workspace: string, action: Activity["action"], items: string[], text: string | null) => db.activity.push({ id: 0, at: now - minutes * MINUTE, actor, actor_kind: "agent", workspace, session: null, action, items, text });
+  log(1, "claude-code on the build server of the north region", long, "save", [wide.id], wide.title);
+  log(2, "codex", long, "search", [wide.id, page.id], "why does the import of the invoices stop without a message after the update of the parser in December");
+  log(3, "night-shift", held.workspace, "hold", [], held.note);
+  log(4, "claude-code", "atlas-api", "change", [page.id], "Write down the order of the steps for a release on production, with the numbers of the last three load tests");
+  db.activity.sort((a, b) => a.at - b.at).forEach((a, i) => (a.id = i + 1));
+  return db;
+}
+
 // ---- What the engine calculates on read.
 
 export const cites = (db: Db) => new Set(db.pages.filter((p) => p.status !== "deprecated" && !p.superseded_by).flatMap((p) => p.sources.filter((s) => s.kind === "entry").map((s) => s.ref)));

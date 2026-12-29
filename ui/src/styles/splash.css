@@ -1,0 +1,123 @@
+/* The splash window: the memory as ground, and the name as the rock below it. The app sets the size of the window, so
+   all measures are parts of its width. The window is always black, whatever ground the person chose for the app. */
+@import "./tokens.css";
+
+html[data-ground] {
+  color-scheme: dark;
+  --bg: #000;
+  --ink: #fff;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #000;
+  overflow: hidden;
+}
+body {
+  color: #fff;
+  font: 500 1.4vw / 1 var(--font);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sign {
+  position: absolute;
+  top: 3.4vw;
+  left: 3.4vw;
+  width: 4.4vw;
+  fill: #fff;
+}
+
+/* The name comes up from behind an edge, as the title of a film. */
+.name {
+  position: absolute;
+  bottom: 6vw;
+  left: 3.4vw;
+  width: 93.2vw;
+  margin: 0;
+  overflow: hidden;
+  svg {
+    display: block;
+    width: 100%;
+    fill: #fff;
+    animation: rise 600ms 50ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+}
+@keyframes rise {
+  from {
+    transform: translateY(102%);
+  }
+}
+p {
+  position: absolute;
+  bottom: 2.7vw;
+  left: 3.5vw;
+  margin: 0;
+  animation: show 300ms 350ms backwards;
+}
+.version {
+  left: auto;
+  right: 3.5vw;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes show {
+  from {
+    opacity: 0;
+  }
+}
+
+/* The sign of the app on its side: a stone, and three layers that fade. It runs while the memory opens, and where one
+   leaves the window, the next one comes in. */
+.line {
+  position: absolute;
+  inset: auto 0 0;
+  height: 0.5vw;
+  overflow: hidden;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 200%;
+    background: linear-gradient(
+        90deg,
+        #000 38%,
+        #333 38% 42%,
+        #000 42% 44%,
+        #6b6b6b 44% 49%,
+        #000 49% 51%,
+        #b8b8b8 51% 57%,
+        #000 57% 59%,
+        #fff 59%
+      )
+      0 0 / 50% 100%;
+    animation: run 1800ms linear infinite;
+  }
+}
+@keyframes run {
+  from {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .name svg,
+  p,
+  .line::before {
+    animation: none;
+  }
+}
+[data-motion="reduced"] {
+  .name svg,
+  p,
+  .line::before {
+    animation: none;
+  }
+}

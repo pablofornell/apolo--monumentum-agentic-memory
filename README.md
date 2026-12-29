@@ -180,7 +180,7 @@ The folders are `crates/core` (the engine), `crates/server` (HTTP, MCP and the c
 
 The browser tests need the interface and the server first. The `e2e` job in `.github/workflows/ci.yml` shows the steps. `docs/CONTRACT.md` is the exact behaviour. If the code and the contract differ, one of them has a defect. `docs/PLAN.md` has the goal and the decisions, `docs/DESIGN.md` the interface, and `docs/NODE.md` where the heavy builds run.
 
-**Release.** Change `version` in `Cargo.toml`, write the changes in `CHANGELOG.md`, commit, then push a tag such as `v0.3.0`. `.github/workflows/release.yml` runs all the checks, builds the packages and publishes them. If you start it by hand, it only builds: the packages are in the run.
+**Release.** Change `version` in `Cargo.toml`, write the changes in `CHANGELOG.md`, commit, then push a tag such as `v0.4.0`. `.github/workflows/release.yml` runs all the checks, builds the packages and publishes them. If you start it by hand, it only builds: the packages are in the run.
 
 ## License
 

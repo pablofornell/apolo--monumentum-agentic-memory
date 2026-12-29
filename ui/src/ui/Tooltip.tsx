@@ -26,7 +26,8 @@ export function TooltipHost() {
     const el = (e.target as Element | null)?.closest?.<HTMLElement>("[data-tip]") ?? null;
     if (el === on) return;
     hide();
-    if (!el || (e.type === "focusin" && !el.matches(":focus-visible"))) return;
+    // Focus that comes from nowhere is not a step of the person: a view gave it back, or the window did.
+    if (!el || (e.type === "focusin" && (!el.matches(":focus-visible") || !(e as FocusEvent).relatedTarget))) return;
     on = el;
     timer = window.setTimeout(show, e.type === "focusin" ? 150 : 450, el);
   };

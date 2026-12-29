@@ -12,6 +12,8 @@ export interface VirtualProps {
   onActive(i: number, how: "key" | "pointer"): void;
   onOpen?(i: number): void;
   onRange?(from: number, to: number): void;
+  /** A different element moves `active`, for example a search box above the list: the list keeps it in view. */
+  follow?: boolean;
   /** A new value starts at the top again. */
   reset?: unknown;
   children(i: number): JSX.Element;
@@ -37,6 +39,7 @@ export function Virtual(props: VirtualProps) {
     if (i * h < box.scrollTop) box.scrollTop = i * h;
     else if ((i + 1) * h > box.scrollTop + box.clientHeight) box.scrollTop = (i + 1) * h - box.clientHeight;
   };
+  createEffect(on([() => props.active, () => props.count, room, reset], ([i]) => props.follow && i >= 0 && show(i)));
   const onKey = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey || !props.count) return;
     const page = Math.max(1, Math.floor(room() / row()) - 1);
@@ -48,7 +51,7 @@ export function Virtual(props: VirtualProps) {
       const i = Math.max(0, Math.min(last, to));
       show(i);
       props.onActive(i, "key");
-    } else if (e.key === "Enter" && props.active >= 0) props.onOpen?.(props.active);
+    } else if (e.key === "Enter" && !e.shiftKey && props.active >= 0) props.onOpen?.(props.active);
     else return;
     e.preventDefault();
   };

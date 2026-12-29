@@ -1,5 +1,5 @@
 // The address of a view: `#/journal/e_abc?type=note`. The key of the owner can also come in the hash, one time.
-export const VIEWS = ["home", "graph", "knowledge", "journal", "search", "review", "sessions", "health", "agents", "settings"] as const;
+export const VIEWS = ["home", "graph", "knowledge", "journal", "search", "review", "sessions", "health", "agents", "settings", "workspaces"] as const;
 export type View = (typeof VIEWS)[number];
 export interface Route {
   view: View;

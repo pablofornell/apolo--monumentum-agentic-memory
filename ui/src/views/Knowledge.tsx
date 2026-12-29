@@ -2,6 +2,7 @@
 import { createEffect, createMemo, createSignal, For, on, Show } from "solid-js";
 import type { GraphNode, PageDetail, PageRow, PageSource } from "../api/types";
 import { LINK_KINDS, type LinkKind } from "../api/types";
+import { clamp } from "../lib/fit";
 import { match } from "../lib/fuzzy";
 import type { Heading } from "../lib/markdown";
 import { ago, dateTime } from "../lib/time";
@@ -10,6 +11,7 @@ import { type TreeRow, treeRows } from "../lib/tree";
 import { api, can, go, index, inView, now, route, workspace } from "../state/app";
 import { change, failed, togglePin, toggleProtected, toggleVerified, verifyAgain } from "../state/actions";
 import { useQuery } from "../state/query";
+import { settings } from "../state/settings";
 import { Button, CopyButton, Empty, Field, IconButton, Load, Section, Select } from "../ui/controls";
 import { openDialog } from "../ui/Dialog";
 import { DiffView } from "../ui/DiffView";
@@ -19,6 +21,7 @@ import { Mark, markOfPage } from "../ui/Mark";
 import { Markdown } from "../ui/Markdown";
 import { openMenu } from "../ui/Menu";
 import { toast } from "../ui/Toasts";
+import { windowSize } from "../ui/room";
 import { Virtual } from "../ui/Virtual";
 import { Correction, Corrections, Usefulness } from "./EntryView";
 import { correct, FormDialog } from "./forms";
@@ -57,9 +60,11 @@ export default function Knowledge() {
 
 /** Before a page is open: the pages that are worth the most, and the newest. */
 function Overview(props: { pages: PageRow[] }) {
+  /** A high window has more of them, if the two lists are side by side. A row has 51 px. */
+  const many = () => (windowSize().width < 1180 ? 8 : clamp(8, Math.floor((windowSize().height - 200) / (51 * Math.max(1, settings.scale))), 24));
   const live = () => props.pages.filter((p) => p.in_force);
-  const best = createMemo(() => [...live()].sort((a, b) => b.usefulness * (1 + b.used_count) - a.usefulness * (1 + a.used_count)).slice(0, 8));
-  const fresh = createMemo(() => [...live()].sort((a, b) => b.updated_at - a.updated_at).slice(0, 8));
+  const best = createMemo(() => [...live()].sort((a, b) => b.usefulness * (1 + b.used_count) - a.usefulness * (1 + a.used_count)).slice(0, many()));
+  const fresh = createMemo(() => [...live()].sort((a, b) => b.updated_at - a.updated_at).slice(0, many()));
   return (
     <Show when={props.pages.length} fallback={<Empty title="No pages yet">Agents turn useful entries into pages when they compile. You can also write one.</Empty>}>
       <div class="overview">
@@ -269,7 +274,7 @@ function Page(props: { p: PageDetail; peek?: boolean; onClose?(): void }) {
           <Load q={old}>{(d) => <DiffView before={d().before} after={d().after} />}</Load>
         </Show>
       </div>
-      <div class="reader-side">
+      <div class="reader-side"><div>
         <Show when={headings().length > 1 && !rev() && !props.peek}>
           <Section title="Outline">
             <ul class="outline">
@@ -323,6 +328,7 @@ function Page(props: { p: PageDetail; peek?: boolean; onClose?(): void }) {
             </Show>
           )}
         </For>
+        </div><div>
         <Section title="Usefulness" closed={props.peek}><Usefulness of={p()} /></Section>
         <Show when={!props.peek}>
           <Section title="Revisions" count={p().revisions.length}>
@@ -348,7 +354,7 @@ function Page(props: { p: PageDetail; peek?: boolean; onClose?(): void }) {
             </dl>
           </Section>
         </Show>
-      </div>
+      </div></div>
     </article>
   );
 }

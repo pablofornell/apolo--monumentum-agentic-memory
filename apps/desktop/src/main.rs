@@ -6,6 +6,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod local;
+mod splash;
 mod window;
 
 use std::process::ExitCode;

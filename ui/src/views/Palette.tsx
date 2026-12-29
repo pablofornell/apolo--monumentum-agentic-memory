@@ -1,13 +1,14 @@
 // Ctrl K: one box that finds items, commands and workspaces.
 import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, Show } from "solid-js";
 import type { Hit } from "../api/types";
-import { match, type Range } from "../lib/fuzzy";
+import { match } from "../lib/fuzzy";
 import { plainTitle } from "../lib/markdown-text";
 import { marked } from "../lib/text";
 import { api, go, index, inView, now, open, workspace } from "../state/app";
 import { decayOf } from "../lib/clock";
 import { Hits } from "../ui/controls";
 import { Dialog } from "../ui/Dialog";
+import { Found } from "../ui/Found";
 import { Icon } from "../ui/icons";
 import { Mark, markOfNode } from "../ui/Mark";
 import { commands } from "./commands";
@@ -22,20 +23,6 @@ interface Item {
 }
 type Entry = { group: string } | Item;
 const isItem = (e: Entry): e is Item => "run" in e;
-
-/** The letters that match are bold, as `monu` in the wordmark. */
-function Found(props: { text: string; ranges: Range[] }) {
-  const parts = () => {
-    const out: { text: string; bold: boolean }[] = [];
-    let at = 0;
-    for (const [a, b] of props.ranges) {
-      out.push({ text: props.text.slice(at, a), bold: false }, { text: props.text.slice(a, b), bold: true });
-      at = b;
-    }
-    return [...out, { text: props.text.slice(at), bold: false }].filter((p) => p.text);
-  };
-  return <For each={parts()}>{(p) => (p.bold ? <b>{p.text}</b> : p.text)}</For>;
-}
 
 export default function Palette(props: { start?: string; onClose(): void }) {
   let list!: HTMLDivElement;

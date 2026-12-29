@@ -1,5 +1,6 @@
 // The state that all views share: the connection, the route, the time, the index of all items and the live events.
 import { batch, createMemo, createSignal } from "solid-js";
+import { createStore } from "solid-js/store";
 import { ApiError, type Client, createClient, type Endpoint, type Fetch } from "../api/client";
 import { follow, type LinkState } from "../api/events";
 import type { Activity, GraphEdge, GraphNode, Status, Workspace } from "../api/types";
@@ -300,6 +301,15 @@ export function forgetItem(id: string) {
   remembered.clear();
   setFeed((l) => l.map((a) => (a.items.includes(id) ? { ...a, text: null } : a)));
 }
+/**
+ * The purpose of a workspace that a person typed and did not save. It is here, and not in the settings, because the
+ * choice of a different workspace leaves the settings.
+ */
+const [purposes, setPurposes] = createStore<Record<string, string | undefined>>({});
+const purposeKey = (name: string) => `${endpoint()?.base ?? ""} ${name}`;
+export const typedPurpose = (name: string) => purposes[purposeKey(name)];
+export const typePurpose = (name: string, text: string | undefined) => setPurposes(purposeKey(name), text);
+
 /** A workspace was deleted: no view asks for it again. `true`: it was the one in view, and now all are. */
 export function forgetWorkspace(name: string): boolean {
   const inView = settings.workspace === name;
@@ -307,6 +317,7 @@ export function forgetWorkspace(name: string): boolean {
     remembered.clear();
     setWorkspaces((l) => l.filter((w) => w.name !== name));
     setFeed((l) => l.filter((a) => a.workspace !== name));
+    typePurpose(name, undefined);
     if (inView) setSettings("workspace", null);
   });
   return inView;

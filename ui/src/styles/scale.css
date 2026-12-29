@@ -1,0 +1,16 @@
+/* The size of the interface (desktop only): see `state/scale.ts` and `state/opening.ts`. */
+
+/* Not `visibility`: a hidden field cannot take the focus. */
+.opening #app { opacity: 0; }
+
+.size-note {
+  position: fixed;
+  z-index: 70;
+  inset: calc(var(--bar) + 14px) 0 auto;
+  display: grid;
+  justify-content: center;
+  pointer-events: none;
+  p { display: flex; align-items: baseline; gap: 10px; padding: 8px 14px; border: 1px solid var(--hair); background: var(--bg); }
+  b { font-size: var(--text-lg); font-weight: 650; font-variant-numeric: tabular-nums; }
+  span { color: var(--dim); }
+}

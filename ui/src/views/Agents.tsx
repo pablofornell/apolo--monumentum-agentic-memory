@@ -2,12 +2,14 @@
 import { createSignal, For, Match, Show, Switch as Cases } from "solid-js";
 import type { ActorKind, Key, Role } from "../api/types";
 import { snippets } from "../lib/connect";
+import { match } from "../lib/fuzzy";
 import { ago, date } from "../lib/time";
 import { api, can, now, refresh, remote, status, workspaces } from "../state/app";
 import { write } from "../state/actions";
 import { useQuery } from "../state/query";
 import { Button, CopyButton, Empty, Field, IconButton, Load, Segmented, Select, Switch } from "../ui/controls";
 import { ask, Dialog, openDialog } from "../ui/Dialog";
+import { Icon } from "../ui/icons";
 import { Bar } from "../ui/Item";
 import { FormDialog } from "./forms";
 import { toast } from "../ui/Toasts";
@@ -42,7 +44,7 @@ export default function Agents() {
   return (
     <div class="sheet">
       <Bar title="Agents"><Show when={can("keys")}><Button icon="plus" onClick={newKey}>New key</Button></Show></Bar>
-      <div class="sheet-body">
+      <div class="sheet-body pair">
         <section class="block">
           <header><h2>Connect an agent</h2><p>Each agent with MCP can use this memory. It gets the context at the start, searches before it decides, and saves what it learns.</p></header>
           <ConnectText />
@@ -62,7 +64,7 @@ export default function Agents() {
                             <tr>
                               <td><b>{k.name}</b> <Show when={k.kind === "person"}><span class="tag">person</span></Show></td>
                               <td><span data-tip={ROLE[k.role]}>{k.role}</span></td>
-                              <td>{k.workspaces?.join(", ") ?? "all"}</td>
+                              <td title={k.workspaces?.join(", ")}>{!k.workspaces ? "all" : k.workspaces.length > 4 ? `${k.workspaces.slice(0, 3).join(", ")} and ${k.workspaces.length - 3} more` : k.workspaces.join(", ")}</td>
                               <td>{k.last_used_at ? ago(k.last_used_at, now()) : "never"}</td>
                               <td>{date(k.created_at)}</td>
                               <td><IconButton icon="trash" label={`Remove ${k.name}`} onClick={() => void remove(k)} /></td>
@@ -89,6 +91,10 @@ function newKey() {
     const [role, setRole] = createSignal<Role>("curator");
     const [all, setAll] = createSignal(true);
     const [some, setSome] = createSignal<string[]>([]);
+    const [find, setFind] = createSignal("");
+    const names = () => workspaces().map((w) => w.name).filter((w) => w !== "shared");
+    /** What is chosen stays in view, also if it does not match. */
+    const shown = () => names().filter((w) => !find().trim() || some().includes(w) || match(find(), w));
     return (
       <FormDialog
         title="New key" yes="Make the key" close={close} ready={!!name().trim() && (all() || some().length > 0)}
@@ -106,8 +112,11 @@ function newKey() {
         <Show when={kind() === "person"}><p class="hint">A person with the role curator can correct, approve, undo and delete. Give it to people only.</p></Show>
         <div class="line"><span>All workspaces, also new ones</span><Switch label="All workspaces" on={all()} onChange={setAll} /></div>
         <Show when={!all()}>
+          <Show when={names().length > 12}>
+            <div class="checks-find"><label class="filter-input"><Icon name="filter" size={12} /><input placeholder="Filter the workspaces" aria-label="Filter the workspaces" value={find()} onInput={(e) => setFind(e.currentTarget.value)} onKeyDown={(e) => e.key === "Enter" && e.preventDefault()} /></label><span class="count" aria-live="polite">{some().length} chosen</span></div>
+          </Show>
           <div class="checks" role="group" aria-label="Workspaces">
-            <For each={workspaces().map((w) => w.name).filter((w) => w !== "shared")}>
+            <For each={shown()} fallback={<p class="dim">No workspace matches.</p>}>
               {(w) => <label><input type="checkbox" checked={some().includes(w)} onChange={(e) => setSome(e.currentTarget.checked ? [...some(), w] : some().filter((x) => x !== w))} />{w}</label>}
             </For>
           </div>

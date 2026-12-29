@@ -132,9 +132,10 @@ function Body(props: { e: EntryDetail; peek?: boolean; onClose?(): void }) {
         <Corrections list={e().corrections} />
         <Markdown text={e().content} workspace={e().workspace} />
       </div>
-      <div class="reader-side">
+      <div class="reader-side"><div>
         <Section title="Clock"><ClockFigure entry={e()} /></Section>
         <Section title="Usefulness"><Usefulness of={e()} evidence={e().evidence} /></Section>
+        </div><div>
         <Show when={e().cited_by.length}>
           <Section title="Cited by" count={e().cited_by.length}><ul class="links"><For each={e().cited_by}>{(p) => <li><ItemLink id={p.id} title={p.title} /></li>}</For></ul></Section>
         </Show>
@@ -166,7 +167,7 @@ function Body(props: { e: EntryDetail; peek?: boolean; onClose?(): void }) {
             <Fact name="Id"><CopyButton class="bare" text={e().id} label={e().id} /></Fact>
           </dl>
         </Section>
-      </div>
+      </div></div>
     </article>
   );
 }

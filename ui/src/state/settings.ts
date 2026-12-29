@@ -5,12 +5,14 @@ export interface Settings {
   ground: "system" | "basalt" | "marble" | "slate";
   /** The size of the text. 1 is 100%. */
   scale: number;
+  /** Desktop only: the size of the whole interface. 0 is automatic, 1 is 100%. See `state/scale.ts`. */
+  size: number;
   motion: "system" | "reduced";
   /** The workspace in view. `null`: all. */
   workspace: string | null;
 }
 const KEY = "monumentum.settings";
-const DEFAULTS: Settings = { ground: "system", scale: 1, motion: "system", workspace: null };
+const DEFAULTS: Settings = { ground: "system", scale: 1, size: 0, motion: "system", workspace: null };
 
 export function readJson<T>(key: string): Partial<T> {
   try {

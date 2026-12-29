@@ -1,6 +1,6 @@
 // Writes a page. The rule of this file: a text that a person typed is never lost. It is saved as a draft on this device
 // with each change, and a page that changed on the server meanwhile is shown beside it, never merged blindly.
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, Suspense } from "solid-js";
+import { createDeferred, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { createStore } from "solid-js/store";
 import { ApiError } from "../api/client";
 import { type EntryDetail, type Operation, PAGE_TYPES, type PageDetail, type PageStatus } from "../api/types";
@@ -20,6 +20,7 @@ import { ItemLink } from "../ui/Item";
 import { Markdown } from "../ui/Markdown";
 import { toast } from "../ui/Toasts";
 import { later } from "../ui/later";
+import { media, VAST } from "../ui/room";
 import { KeptFields } from "./ChangeFields";
 
 const Editor = later(() => import("../editor/Editor"));
@@ -52,7 +53,12 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
   /** The page as it is on the server, if it is newer than the base of the text. */
   const [theirs, setTheirs] = createSignal<PageDetail | null>(null);
   const [side, setSide] = createSignal<"diff" | "theirs" | "mine">("diff");
-  const [look, setLook] = createSignal<"write" | "read">("write");
+  const roomy = media(VAST);
+  /** `both`: the text and the page side by side, on a wide window. */
+  const [wanted, setLook] = createSignal<"write" | "both" | "read">(roomy() ? "both" : "write");
+  const look = () => (wanted() === "both" && !roomy() ? "write" : wanted());
+  /** The page beside the text follows in the pauses, so that a long page does not slow the keys. */
+  const calm = createDeferred(() => draft.body, { timeoutMs: 400 });
   const [restored, setRestored] = createSignal(0);
   const [round, setRound] = createSignal(0);
   /** The text that the last "Use the newest" or "Bring my text back" replaced. */
@@ -215,7 +221,7 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
             return;
           }
           fill({ ...text, ...merge(was, text, fieldsOf(p)) }, draft.body);
-          setLook("write");
+          setLook(roomy() ? "both" : "write");
         },
       },
     });
@@ -253,7 +259,7 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
           <h1>{props.id ? "Edit" : "New page"}</h1>
           <Show when={props.id}><code class="dim">{draft.address}</code></Show>
           <span class="bar-space" />
-          <Segmented label="Look" value={look()} options={[{ value: "write", label: "Write" }, { value: "read", label: "Read" }]} onChange={setLook} />
+          <Segmented label="Look" value={look()} options={[{ value: "write", label: "Write" }, ...(roomy() ? [{ value: "both" as const, label: "Both" }] : []), { value: "read", label: "Read" }]} onChange={setLook} />
           <Button onClick={() => void leave()}>Close</Button>
           <Button solid disabled={busy() || !!theirs() || (!!props.id && !changed())} tip="Ctrl S" onClick={() => void save()}>Save</Button>
         </header>
@@ -307,14 +313,15 @@ export function PageEditor(props: { id: string | null; address?: string; from?: 
             </div>
             <Show when={addressError()}>{(e) => <small class="field-error" role="alert">{e()}</small>}</Show>
           </div>
-          <div class="page-body">
-            <Show when={look() === "write"} fallback={<Markdown class="page-preview" text={draft.body || "*Nothing yet.*"} workspace={draft.workspace} />}>
+          <div class="page-body" classList={{ both: look() === "both" }}>
+            <Show when={look() !== "read"}>
               <Suspense fallback={<Loading />}>
                 <Show when={round() + 1} keyed>
                   {(_) => <Editor value={draft.body} before={before()} label="Text of the page" hint="Write Markdown. Type [[ to link a page." targets={targets} onChange={(v) => setDraft("body", v)} onSave={() => void save()} />}
                 </Show>
               </Suspense>
             </Show>
+            <Show when={look() !== "write"}><div class="page-look" tabindex={look() === "both" ? 0 : undefined} role="region" aria-label="The page as people read it"><Markdown class="page-preview" text={(look() === "both" ? calm() : draft.body) || "*Nothing yet.*"} workspace={draft.workspace} /></div></Show>
           </div>
           <footer class="page-sources">
             <span class="label">Sources</span>

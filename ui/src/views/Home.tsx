@@ -1,16 +1,19 @@
 // Home: what is the state of this memory, and what needs me?
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { type Activity, ENTRY_TYPES, type Overview } from "../api/types";
 import { upkeep } from "../lib/connect";
+import { clamp, fitRows, keepRows } from "../lib/fit";
 import { dayTitle, shortDay } from "../lib/time";
 import { count } from "../lib/text";
-import { api, can, feed, homeWorkspace, index, inView, nodesInView, now, workspace, workspaces } from "../state/app";
+import { api, can, feed, homeWorkspace, index, inView, nodesInView, now, onActivity, workspace, workspaces } from "../state/app";
 import { useQuery } from "../state/query";
+import { settings } from "../state/settings";
 import { Button, CopyButton, Load, Strata } from "../ui/controls";
 import { CrossSection } from "../ui/CrossSection";
 import { Icon, type IconName } from "../ui/icons";
-import { ActivityRow } from "../ui/Item";
+import { ActivityLine, lineHeight } from "../ui/Item";
 import { Dot } from "../ui/Mark";
+import { heightOf, media, WIDE, windowSize } from "../ui/room";
 import { ConnectText } from "./Agents";
 import { newEntry } from "./forms";
 import { SessionRow } from "./Sessions";
@@ -18,14 +21,15 @@ import { SessionRow } from "./Sessions";
 export default function Home() {
   const q = useQuery(() => workspace() ?? "*", () => api().overview(inView()), { remember: "overview" });
   const empty = (o: Overview) => !o.counts.entries && !o.counts.pages && !o.counts.sessions_open;
-  const purpose = () => (workspace() ? workspaces().find((w) => w.name === workspace())?.purpose || "No purpose yet. Agents read it first, so write it in the settings." : count(workspaces().length, "workspace"));
+  const purpose = () => workspaces().find((w) => w.name === workspace())?.purpose || "No purpose yet. Agents read it first, so write it in the settings.";
+  const wide = media(WIDE);
   return (
     <div class="home">
       <Load q={q}>
         {(o) => (
           <Show when={!empty(o())} fallback={<FirstRun />}>
             <header class="home-head">
-              <div><h1>{workspace() ?? "All workspaces"}</h1><p>{purpose()}</p></div>
+              <div><h1>{workspace() ?? "All workspaces"}</h1><p><Show when={workspace()} fallback={<a href="#/workspaces">{count(workspaces().length, "workspace")}</a>}>{purpose()}</Show></p></div>
               <Show when={can("save")}><Button icon="plus" onClick={newEntry}>New entry</Button></Show>
             </header>
             <Numbers o={o()} />
@@ -40,10 +44,13 @@ export default function Home() {
                   <header class="home-title"><h2 class="label">30 days</h2><span class="chart-key"><i class="up" /> written <i class="down" /> used</span></header>
                   <Days days={o().days} />
                 </section>
+                <Show when={!wide()}><OpenSessions n={o().counts.sessions_open} /></Show>
               </div>
               <aside class="home-side">
-                <Needs o={o()} />
-                <OpenSessions n={o().counts.sessions_open} />
+                <div class="home-needs">
+                  <Needs o={o()} />
+                  <Show when={wide()}><OpenSessions n={o().counts.sessions_open} /></Show>
+                </div>
                 <Live first={o().activity} />
               </aside>
             </div>
@@ -129,7 +136,12 @@ function Days(props: { days: Overview["days"] }) {
 
 function Needs(props: { o: Overview }) {
   const health = useQuery(() => workspace() ?? "*", () => api().health(inView()), { remember: "health" });
-  const held = useQuery(() => (props.o.counts.held ? `${workspace()}|${props.o.counts.held}` : null), () => api().changes({ workspace: inView(), state: "held", limit: 3 }), { keep: true });
+  const held = useQuery(() => (props.o.counts.held ? `${workspace()}|${props.o.counts.held}` : null), () => api().changes({ workspace: inView(), state: "held", limit: 9 }), { keep: true });
+  const wide = media(WIDE);
+  /** Not so many that the log has no place below them. On a wide window it has its own column. */
+  const most = () => (wide() ? clamp(3, Math.floor((windowSize().height - 700) / 60), 8) : windowSize().height < 1000 && windowSize().width > 920 ? 2 : 3);
+  /** One is not worth a line that says "1 more". */
+  const shown = () => (props.o.counts.held <= most() + 1 ? props.o.counts.held : most());
   const list = createMemo(() => {
     const h = health.data;
     const out: { n: number; text: string; to: string; icon: IconName }[] = [];
@@ -146,8 +158,8 @@ function Needs(props: { o: Overview }) {
       <Show when={props.o.counts.held || list().length} fallback={<p class="needs-none"><Icon name="check" size={13} /> Nothing. The agents can go on.</p>}>
         <ul>
           <Show when={props.o.counts.held}>
-            <For each={held.data?.items}>{(c) => <li><a class="need held" href={`#/review/${c.id}`}><i class="change-sign" aria-hidden="true" /><span><b>{c.note}</b><small>{c.author} · {c.workspace} · waits for you</small></span><Icon name="right" size={10} /></a></li>}</For>
-            <Show when={props.o.counts.held > 3}><li><a class="need more" href="#/review">{count(props.o.counts.held - 3, "more change")}</a></li></Show>
+            <For each={held.data?.items.slice(0, shown())}>{(c) => <li><a class="need held" href={`#/review/${c.id}`}><i class="change-sign" aria-hidden="true" /><span><b>{c.note}</b><small>{c.author} · {c.workspace} · waits for you</small></span><Icon name="right" size={10} /></a></li>}</For>
+            <Show when={props.o.counts.held > shown()}><li><a class="need more" href="#/review">{count(props.o.counts.held - shown(), "more change")}</a></li></Show>
           </Show>
           <For each={list()}>{(x) => <li><a class="need" href={x.to}><Icon name={x.icon} size={13} /><span><b>{x.n}</b> {x.text}</span><Icon name="right" size={10} /></a></li>}</For>
         </ul>
@@ -161,36 +173,94 @@ function Needs(props: { o: Overview }) {
 
 function OpenSessions(props: { n: number }) {
   const q = useQuery(() => (props.n ? `${workspace()}|${props.n}` : null), () => api().sessions({ workspace: inView(), limit: 50 }), { keep: true });
-  const open = () => q.data?.items.filter((s) => !s.closed_at).slice(0, 4) ?? [];
+  const open = () => q.data?.items.filter((s) => !s.closed_at).slice(0, 6) ?? [];
   return (
     <Show when={props.n && open().length}>
-      <section><h2 class="label">At work now</h2><ul class="open-sessions"><For each={open()}>{(s) => <li><a href={`#/sessions/${s.id}`}><SessionRow s={s} /></a></li>}</For></ul></section>
+      <section class="at-work"><h2 class="label">At work now</h2><ul class="open-sessions"><For each={open()}>{(s) => <li><a href={`#/sessions/${s.id}`}><SessionRow s={s} /></a></li>}</For></ul></section>
     </Show>
   );
 }
 
+/**
+ * The log, as long as its place: whole rows only, as many as the window has room for. The person can ask for more of it,
+ * and only then the page grows.
+ */
 function Live(props: { first: Activity[] }) {
+  let box!: HTMLOListElement;
+  const PART = 50;
+  const room = heightOf(() => box);
+  const [all, setAll] = createSignal(false);
+  /** All rows that were here: each overview has only the newest ones, and the person or a high window asks for older ones. */
+  const [kept, setKept] = createSignal<Activity[]>([]);
+  /** The live events before this one are not used: after a lost connection, rows are missing between them and the newest. */
+  const [floor, setFloor] = createSignal(0);
+  const [state, setState] = createSignal<"" | "busy" | "failed" | "end">("");
+  const reset = () => (setKept([]), setFloor(0), setState(""));
+  createEffect(on(workspace, () => (reset(), setAll(false)), { defer: true }));
+  createEffect(on(() => props.first, (first) => {
+    const { kept: list, joined } = keepRows(kept(), first, feed());
+    if (!joined) (setFloor(Math.min(...first.map((a) => a.id))), setState(""));
+    setKept(list);
+  }));
+  // The text of a deleted item must not stay here.
+  onCleanup(onActivity((a) => {
+    if (a.action === "delete") setKept((l) => (a.items.length ? l.map((x) => (x.items.some((id) => a.items.includes(id)) ? { ...x, text: null } : x)) : l.filter((x) => x.workspace !== a.workspace)));
+  }));
   // The first rows come from the overview, and the new ones from the stream.
   const rows = createMemo(() => {
-    const own = feed().filter((a) => !workspace() || a.workspace === workspace());
-    const seen = new Set(own.map((a) => a.id));
-    return [...own, ...props.first.filter((a) => !seen.has(a.id))].sort((a, b) => b.id - a.id).slice(0, 24);
+    const by = new Map<number, Activity>();
+    for (const a of [...kept(), ...props.first, ...feed()]) if (a.id >= floor() && (!workspace() || a.workspace === workspace())) by.set(a.id, a);
+    return [...by.values()].sort((a, b) => b.id - a.id);
   });
+  /** The name of the day above its first row. "Today" needs none. */
   const days = createMemo(() => {
-    const out: { title: string; rows: Activity[] }[] = [];
-    for (const a of rows()) {
+    let before = "Today";
+    return rows().map((a) => {
       const title = dayTitle(a.at, now());
-      if (out.at(-1)?.title === title) out.at(-1)!.rows.push(a);
-      else out.push({ title, rows: [a] });
-    }
-    return out;
+      const first = title !== before;
+      before = title;
+      return first ? title : undefined;
+    });
   });
+  const shown = createMemo(() => (all() ? rows() : rows().slice(0, fitRows(rows().map((a, i) => lineHeight(a, !!days()[i]) * settings.scale), room()))));
+  const load = async () => {
+    if (state() === "busy") return;
+    const of = workspace();
+    setState("busy");
+    try {
+      const { items } = await api().activity({ workspace: inView(), before: rows().at(-1)?.id, limit: PART });
+      if (of !== workspace()) return;
+      batch(() => {
+        // They join the rows in view without a hole, so the floor goes down with them.
+        if (items.length) setFloor((f) => Math.min(f, ...items.map((a) => a.id)));
+        setKept((l) => [...l, ...items]);
+      });
+      setState(items.length < PART ? "end" : "");
+    } catch {
+      setState("failed");
+    }
+  };
+  /** After "Show less" the box still has its old height for a moment, and all rows seem to fit. */
+  const [settling, setSettling] = createSignal(false);
+  createEffect(on(room, () => setSettling(false), { defer: true }));
+  createEffect(() => !all() && !settling() && !state() && room() > 0 && rows().length > 0 && shown().length === rows().length && void load());
+  const more = () => {
+    if (all() || shown().length === rows().length) void load();
+    setAll(true);
+  };
   return (
-    <section class="live">
+    <section class="live" classList={{ all: all() }}>
       <h2 class="label">Activity</h2>
-      <Show when={rows().length} fallback={<p class="hint">Nothing happened yet.</p>}>
-        <For each={days().map((d) => d.title)}>{(title) => <><Show when={title !== "Today"}><h3 class="live-day">{title}</h3></Show><ol class="timeline"><For each={days().find((d) => d.title === title)?.rows}>{(a) => <ActivityRow a={a} />}</For></ol></>}</For>
-      </Show>
+      <ol ref={box} class="timeline">
+        <For each={shown()} fallback={<Show when={!rows().length}><li class="hint">Nothing happened yet.</li></Show>}>
+          {(a, i) => <ActivityLine a={a} day={days()[i()]} last={i() === shown().length - 1 || !!days()[i() + 1]} />}
+        </For>
+      </ol>
+      <footer class="live-foot">
+        <Show when={shown().length < rows().length || (state() !== "end" && rows().length > 0)}><button type="button" class="text-button" disabled={state() === "busy"} onClick={more}>{state() === "failed" ? "Try again" : "Show older"}</button></Show>
+        <Show when={all()}><button type="button" class="text-button" onClick={() => (setSettling(true), setAll(false))}>Show less</button></Show>
+        <a href="#/sessions">All sessions</a>
+      </footer>
     </section>
   );
 }

@@ -1,6 +1,6 @@
 import { expect, test } from "../support/fixtures.ts";
 import { pageOperations, seedEntries } from "../support/seed.ts";
-import { button, openApp, shot, visit } from "../support/ui.ts";
+import { button, openApp, row, shot, visit } from "../support/ui.ts";
 
 test("each main view shows the real data", async ({ page, memory }) => {
   await memory.api("POST", "/workspaces", { name: "atlas", purpose: "The API service of the shop: orders, invoices and reports." });
@@ -63,6 +63,10 @@ test("each main view shows the real data", async ({ page, memory }) => {
   await expect(page.locator(".code-box pre")).toContainText(`mcp --data ${memory.dir}`);
   await shot(page, "agents");
 
+  await visit(page, "#/workspaces");
+  await expect(page.locator(".ws-row", { hasText: "atlas" })).toContainText("The API service");
+  await shot(page, "workspaces");
+
   await visit(page, "#/settings/atlas");
   await expect(page.locator(".workspace-form textarea")).toHaveValue(/The API service/);
   await shot(page, "settings-page");
@@ -75,4 +79,35 @@ test("each main view shows the real data", async ({ page, memory }) => {
   await expect(page.locator(".numbers")).toBeVisible();
   await shot(page, "home-marble");
   await expect(button(page, "New entry")).toBeVisible();
+});
+
+test("a person finds a workspace by name and comes back to the same view", async ({ page, memory }) => {
+  for (const [name, purpose] of [["atlas", "The API service of the shop."], ["harbor", "Servers and backups."], ["lumen", ""]]) await memory.api("POST", "/workspaces", { name, purpose });
+  const agent = await memory.agent("claude-code");
+  const { session } = await agent.open("harbor", { task: "Check the backups" });
+  await agent.save(session, "fact", "Backups run at 03:10", "The NAS has its own jobs at 03:00.");
+  const other = await agent.open("atlas", { task: "Tune the pool" });
+  await agent.save(other.session, "fact", "The pool has 16 connections", "One for each core.");
+
+  await openApp(page, memory, "#/journal");
+  await expect(row(page, "The pool has 16 connections")).toBeVisible();
+  const box = page.getByLabel("Find a workspace");
+  await page.locator(".rail-workspace").click();
+  await expect(box).toBeFocused();
+  // `shared` is always there.
+  await expect(page.locator(".search-info")).toContainText("4 workspaces");
+  await box.fill("backups");
+  await expect(page.locator("#workspaces .ws-row")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#\/journal$/);
+  await expect(page.locator(".rail-workspace")).toContainText("harbor");
+  await expect(row(page, "Backups run at 03:10")).toBeVisible();
+  await expect(row(page, "The pool has 16 connections")).toHaveCount(0);
+
+  await page.locator(".rail-workspace").click();
+  await box.fill("nothing has this name");
+  await expect(page.locator(".workspaces")).toContainText("No workspace matches");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/#\/journal$/);
+  await expect(page.locator(".rail-workspace")).toContainText("harbor");
 });

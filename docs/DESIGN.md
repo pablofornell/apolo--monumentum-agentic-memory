@@ -66,7 +66,7 @@ The seven colours came from a search, not from the eye: in the graph any two can
 
 **Type:** Inter for the interface, JetBrains Mono for addresses, ids and code. Both are in the bundle (Latin files only). Sizes: 10 (labels in capitals), 11, 12 (interface), 13 (lists), 15 (reading), 24 (titles). `--k` scales all text.
 
-**Space:** rows of 28 to 54 px, a rail of 204 px, a head of 48 px. **Motion:** 120 ms for a control, 420 ms for a place, 1.1 s for a new form of the graph.
+**Space:** rows of 28 to 54 px, a rail of 204 px (224 px on a wide window), a head of 48 px. The columns are in `tokens.css` too, see "Small and large windows". **Motion:** 120 ms for a control, 420 ms for a place, 1.1 s for a new form of the graph.
 
 ## The views
 
@@ -80,10 +80,21 @@ The seven colours came from a search, not from the eye: in the graph any two can
 | Review | What did an agent change, is it right, can I take it back? |
 | Sessions | What did an agent read, use and write, and what misled it? |
 | Health | What is wrong in the knowledge, and who repairs it? |
+| Workspaces | Which project do I look at? |
 | Agents | How do I connect an agent, and which keys exist? |
 | Settings | Workspaces, lifetimes, look |
 
 The rail is at the left, the stage in the middle, the context of the item at the right. Below 1080 px the rail shows only icons. Below 820 px a list and its item take turns. Below 640 px the rail is a bar at the bottom.
+
+**The log on Home** never makes the page longer. It takes the height that is left, shows one line for each activity (two with a link), and ends with a whole row: `ActivityLine` has fixed heights, `lineHeight` in `ui/Item.tsx` and `.activity.brief` in `views.css` use the same numbers, and `lib/fit.ts` counts. If there is not much height it has four or five rows below what needs the person. "Show older" opens it in full, "All sessions" goes to the complete log.
+
+**Workspaces** (`#/workspaces`, `g w`, the button at the top of the rail) is a list and not a menu, so that it works for 5 and for 300 of them. The focus is in the search box and stays there: arrows move, `Enter` chooses, `Shift Enter` opens the settings, `Escape` goes back.
+
+- A row has the name, the purpose, the vein of what is in force (its length is the root of the size, or a small workspace beside a very large one has no picture), entries, pages, what waits for a person and the last use.
+- The search looks at names, then at purposes, then at single letters in order (`lib/workspaces.ts`). The order (last use, name, size, to review) stays on this device.
+- The numbers are live, but the order is not while the view is open: a row must not move away from the pointer.
+- A choice brings the person back to the view where they were, with its filters. An open item stays only if it belongs to the chosen workspace (`routeAfter`). The view takes its own place in the history, so "back" does not open it again.
+- With `?for=settings` ("Change" in the settings) the choice opens the settings of a workspace, and what is in view stays.
 
 **An outdated page** has a source that a person corrected, and the page does not know it. The tree, the overview and the search show the word `outdated` with it. Above its text a notice has each correction and the two ways to end it: "Edit with the correction" opens the editor with the correction as a source, and "The page is right" verifies the page. A verified page can get this notice too, so the second button verifies it once more.
 
@@ -94,6 +105,24 @@ The rail is at the left, the stage in the middle, the context of the item at the
 **The clock of an entry** draws its worth from the last use to the wall where it expires, with today on the line.
 
 **Search shows its reasons:** the factors of the contract stand beside each result as bars, and a factor of 1 is quiet because it changed nothing. A line says how many results are hidden.
+
+## Small and large windows
+
+The smallest window of the desktop app is 960 × 600. On a large screen the app makes everything larger first (1.25 at 2560 × 1440, 1.75 at 3840 × 2160), and a browser does not. So the views must be right from 960 × 600 to 3840 × 2160. **More space means more columns and longer lists, never longer lines of text** (`--text`, about 75 characters).
+
+| Window | What changes |
+|---|---|
+| from 1441 px | The lists beside an item (`--list`, `--tree`) and the sheets (`--sheet`) grow with the window |
+| from 1660 px | Home has three columns, and the log has its own. Settings, agents and the findings of Health have two. A search result has its facts in a column |
+| from 1900 px | Review has "What it does" at the right of the differences. The page editor can show the text and the page side by side ("Both") |
+| from 2400 px | The context of an item has two columns |
+| below 780 px of height | Home has a smaller head, so that what counts is higher up |
+| below 640 px of height | The rail has lower rows, so that all views are in it |
+
+- At 1440 × 900 nothing of this applies. It is the base of the design.
+- `ui/room.ts` has the same limits for the code (`WIDE`, `VAST`). Change both.
+- A box that scrolls needs `position: relative`: the hidden texts for screen readers are absolute, and else they make the page longer than the window.
+- The buttons of a dialog stay at its bottom edge, also when the dialog scrolls.
 
 ## The graph
 
@@ -172,6 +201,16 @@ Nothing brings a deleted item back, so this action is quiet, and its dialog is n
 
 "Use the newest" in the page editor replaces the typed text. The change is one step in the history of the editor (Ctrl Z gives the text back), and a message has "Bring my text back", which also gives back the title, the type, the status and the sources.
 
+## The size and the start of the desktop app
+
+- **The interface needs 960 x 600.** This is the smallest window (`tauri.conf.json`, and `SMALLEST` in `lib/size.ts`; a test compares them).
+- **The size** is the zoom of the page, so all parts follow (`state/scale.ts`). The automatic size is 125% on a 2K and 175% on a 4K screen,
+  and 100% if the system enlarges the applications. The text size of the system counts too. A size that leaves less than 960 x 600 is not used.
+- `Ctrl +`, `Ctrl -`, `Ctrl 0`, and Ctrl and the wheel work in all views. A pinch in the graph zooms the graph. A browser has its own zoom.
+- A canvas uses `pixelRatio()`, never `devicePixelRatio`: WebKit on Linux does not tell the zoom in all versions.
+- **The banner** (`splash.html`, `src/splash`) is in view for at least 1.6 s. The hidden window calls `ready` when the first data or a message is
+  there, and comes after 15 s in any case (`apps/desktop/src/splash.rs`). Pictures of it: `node scripts/splash-shots.mjs <build dir>`.
+
 ## WebKitGTK (the desktop app on Linux)
 
 - A popover needs `height: auto`, or it fills the window.
@@ -183,12 +222,12 @@ Nothing brings a deleted item back, so this action is quiet, and its dialog is n
 | Command in `ui/` | It does |
 |---|---|
 | `npm run dev` | Dev server. It sends `/api` to port 4748 |
-| open `?mock` | The interface with made-up data. Also `?mock=empty`, `large` (5000 items), `error`, `busy`, `offline`, `denied`, `reader`, `rival` (an agent saves the page just before you) and `still` (no live events) |
+| open `?mock` | The interface with made-up data. Also `?mock=empty`, `large` (5000 items), `many` (124 workspaces, long names and texts), `error`, `busy`, `offline`, `denied`, `reader`, `rival` (an agent saves the page just before you) and `still` (no live events) |
 | `npm run check`, `npm test` | Types, tests |
 | `npm run build` | The build in `dist/`. The mock is not in it |
 | `npm run flows` | Does each important action in a real browser: save, pin, correct, edit against a newer revision, approve, take back, delete, keys, settings, graph by keyboard |
 | `npm run real` | Starts the real server (`target/debug/monumentum-server`, or `MONUMENTUM_BIN`) on an empty and on a filled temporary memory, does what needs real rules (conflicts, old proposals, many keys), and takes pictures of all views |
-| `npm run shots -- graph` | Pictures of the views with this name in `test-results/shots/`, with a check for errors and for a page that is too wide |
+| `npm run shots -- graph` | Pictures of the views with this name in `test-results/shots/`, with a check for errors and for a page that is too wide. `SIZES=least,small,hd,full,desk2k,desk4k,qhd,uhd` and `GROUNDS=basalt,slate,marble` choose windows and grounds |
 
 | Folder | Content |
 |---|---|

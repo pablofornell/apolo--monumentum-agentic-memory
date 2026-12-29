@@ -3,10 +3,12 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Sh
 import { ENTRY_TYPES, type GraphNode } from "../api/types";
 import { decayOf, lifetimeOf, nodeLife } from "../lib/clock";
 import { fold } from "../lib/fuzzy";
+import { clamp } from "../lib/fit";
 import { plainTitle } from "../lib/markdown-text";
 import { ago, DAY, left as leftText } from "../lib/time";
 import { count, percent } from "../lib/text";
 import { hrefOf, index, indexError, lifetimesOf, loadIndex, nodesInView, now, onActivity, open, route, setParams, go, workspace, workspaces } from "../state/app";
+import { pixelRatio } from "../state/scale";
 import { ground, reducedMotion } from "../state/settings";
 import { Button, Empty, Failure, IconButton, Loading, Segmented, Switch } from "../ui/controls";
 import { Icon } from "../ui/icons";
@@ -26,6 +28,9 @@ const TYPES = ["page", ...ENTRY_TYPES] as const;
 
 /** Places of the force layout, by workspace. A second visit starts with the finished picture. */
 const cache = new Map<string, Map<string, [number, number]>>();
+
+/** As `--graph-side` in `tokens.css`. */
+const sideWidth = (room: number) => Math.min(clamp(380, innerWidth * 0.2, 560), room * 0.45);
 
 export default function Graph() {
   let box!: HTMLDivElement;
@@ -177,11 +182,11 @@ export default function Graph() {
     }
     const seen = new ResizeObserver(() => {
       cover(s);
-      s.resize(box.clientWidth, box.clientHeight, Math.min(2.5, devicePixelRatio || 1));
+      fit(s);
     });
     seen.observe(box);
     cover(s);
-    s.resize(box.clientWidth, box.clientHeight, Math.min(2.5, devicePixelRatio || 1));
+    fit(s);
     setScene(s);
     const deaf = onActivity((a) => s.pulse(a.items, !["search", "read", "context"].includes(a.action)));
     onCleanup(() => {
@@ -191,11 +196,14 @@ export default function Graph() {
       s.stop();
     });
   });
+  const fit = (s: Scene) => s.resize(box.clientWidth, box.clientHeight, Math.min(2.5, pixelRatio()));
+  // To another screen, the box can keep its size.
+  createEffect(on(pixelRatio, () => scene() && fit(scene()!), { defer: true }));
   const narrow = () => box.clientWidth < 700;
   const cover = (s: Scene) => {
     s.cover = {
       left: folded() || narrow() ? 0 : panel.offsetWidth + 16,
-      right: narrow() ? 0 : list() || chosen() ? Math.min(380, box.clientWidth * 0.45) : 0,
+      right: narrow() ? 0 : list() || chosen() ? sideWidth(box.clientWidth) : 0,
       top: narrow() || folded() ? 52 : 0,
       bottom: narrow() && (chosen() || list()) ? box.clientHeight * 0.5 : 0,
     };

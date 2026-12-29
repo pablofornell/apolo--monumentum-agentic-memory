@@ -32,6 +32,30 @@ export const windowActions = {
   close: async () => (await appWindow()).close(),
 };
 
+/** Pixels for each unit of the window without any zoom, and the monitor. The page can have a zoom of its own on top. */
+export interface Room {
+  /** The inside of the window, in units of the system. */
+  width: number;
+  height: number;
+  /** The scale that the system gives to all applications. */
+  factor: number;
+  /** In real pixels. `null` if the system does not tell. */
+  screen: { width: number; height: number } | null;
+}
+export async function windowRoom(): Promise<Room> {
+  const { currentMonitor } = await import("@tauri-apps/api/window");
+  const w = await appWindow();
+  const [inner, factor, monitor] = await Promise.all([w.innerSize(), w.scaleFactor(), currentMonitor().catch(() => null)]);
+  return { width: inner.width / factor, height: inner.height / factor, factor, screen: monitor && { width: monitor.size.width, height: monitor.size.height } };
+}
+export const zoomPage = async (to: number) => (await import("@tauri-apps/api/webview")).getCurrentWebview().setZoom(to);
+export const onWindowMoved = async (run: () => void) => void (await (await appWindow()).onMoved(run));
+
+/** The window has something to show: it takes the place of the banner. Later calls do nothing. */
+export const windowReady = (ground: string) => invoke<void>("ready", { ground });
+/** Waits until the window is in view. It is hidden behind the banner at first. */
+export const windowShown = () => invoke<void>("shown");
+
 /**
  * Moves the window with a bar. The drag starts after 4 px: a drag from the first press makes the window manager of
  * Linux take the pointer, and then the next click on a button of the bar is lost.

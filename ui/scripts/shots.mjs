@@ -1,19 +1,31 @@
 // Pictures of all views against the mock: `npm run shots`, or `npm run shots -- graph` for the views with this name.
+// SIZES=least,small,hd,full,qhd,uhd,desk2k,desk4k or 1100x640: other windows. GROUNDS=slate. DIST: a different build.
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "@playwright/test";
 import { serve } from "./serve.mjs";
 
 const out = new URL("../test-results/shots/", import.meta.url).pathname;
 const want = process.argv.slice(2);
-const { base, close } = await serve();
+const { base, close } = await serve(process.env.DIST);
 await mkdir(out, { recursive: true });
 
-const SIZES = { wide: [1440, 900], mid: [1024, 700], phone: [390, 844] };
+/** `least` is the smallest window of the desktop app. `desk2k` and `desk4k` are what its zoom leaves on such a screen. */
+const SIZES = { wide: [1440, 900], mid: [1024, 700], phone: [390, 844], least: [960, 600], small: [1024, 640], hd: [1280, 720], full: [1920, 1050], desk2k: [2048, 1122], desk4k: [2194, 1204], qhd: [2560, 1440], uhd: [3840, 2160] };
+const sizeOf = (name) => SIZES[name] ?? name.split("x").map(Number);
 const text = (page, sel, t) => page.locator(sel, { hasText: t }).first().click();
 /** name, hash, what to do before the picture, and the mode of the mock. */
 const VIEWS = [
   ["home", "#/home"],
   ["home-one", "#/home", async (p) => pick(p, "atlas-api")],
+  ["home-many", "#/home", null, "many"],
+  ["home-end", "#/home", (p) => p.locator(".home").evaluate((el) => (el.scrollTop = el.scrollHeight)), "many"],
+  ["home-older", "#/home", (p) => p.getByRole("button", { name: "Show older" }).click()],
+  ["workspaces", "#/workspaces"],
+  ["workspaces-many", "#/workspaces", null, "many"],
+  ["workspaces-find", "#/workspaces", (p) => p.keyboard.type("nort"), "many"],
+  ["workspaces-none", "#/workspaces", (p) => p.keyboard.type("zzz"), "many"],
+  ["workspaces-empty", "#/workspaces", null, "empty"],
+  ["workspaces-settings", "#/workspaces?for=settings", null, "many"],
   ["empty", "#/home", null, "empty"],
   ["empty-graph", "#/graph", null, "empty"],
   ["error", "#/home", null, "error"],
@@ -79,7 +91,8 @@ async function remove(p) {
 const openTitle = (p, title) => p.evaluate((t) => void (location.hash = `#/journal/${mock.db.entries.find((e) => e.title === t).id}`), title).then(() => p.waitForTimeout(300));
 async function pick(p, name) {
   await p.locator(".rail-workspace").click();
-  await p.locator(".menu-item", { hasText: name }).click();
+  await p.getByLabel("Find a workspace").fill(name);
+  await p.keyboard.press("Enter");
 }
 async function find(p, name) {
   if (await p.getByLabel("Show the settings").count()) await p.getByLabel("Show the settings").click();
@@ -94,7 +107,9 @@ const grounds = (process.env.GROUNDS ?? "basalt,marble").split(",");
 const sizes = (process.env.SIZES ?? "wide,mid,phone").split(",");
 for (const ground of grounds)
   for (const size of sizes) {
-    const [width, height] = SIZES[size];
+    const [width, height] = sizeOf(size);
+    // Phones have a browser, and the other small sizes are windows of the desktop app.
+    const bar = !["phone", "wide", "qhd", "uhd"].includes(size);
     for (const [name, hash, act, mode = "still"] of VIEWS) {
       if (want.length && !want.some((w) => (w.endsWith("$") ? name === w.slice(0, -1) : name.startsWith(w)))) continue;
       const context = await browser.newContext({ viewport: { width, height }, hasTouch: size === "phone", isMobile: size === "phone", deviceScaleFactor: size === "phone" ? 2 : 1 });
@@ -106,12 +121,31 @@ for (const ground of grounds)
       try {
         await page.goto(`${base}?mock=${mode}${hash}`);
         await page.waitForSelector(".app, .door form");
+        if (bar) await page.evaluate(() => document.body.append(Object.assign(document.createElement("header"), { className: "title-bar", textContent: "The bar of the window" })));
         await page.waitForTimeout(500);
         if (hash.startsWith("#/graph") && mode === "still") await settle(page);
         await act?.(page);
         await page.waitForTimeout(450);
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         if (wide > 0) problems.push(`${file}: ${wide} px too wide`);
+        // A control that comes out of its column, or that the edge of the window cuts.
+        const out = await page.evaluate(() => {
+          const top = document.querySelector("dialog[open]") ?? document;
+          return [...top.querySelectorAll("button, a[href], input, select, textarea, h1, h2")].filter((el) => {
+            const r = el.getBoundingClientRect();
+            // A negative margin is a decision: the text in the control stands in line with the text above it.
+            const hang = Math.max(0, -parseFloat(getComputedStyle(el).marginLeft) || 0);
+            if (!r.width || !el.checkVisibility()) return false;
+            for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+              const style = getComputedStyle(up);
+              if (style.overflowX === "auto" || style.position === "fixed") return false;
+              const u = up.getBoundingClientRect();
+              if (style.display !== "contents" && style.display !== "inline" && (r.right > u.right + 1.5 || r.left < u.left - 1.5 - hang)) return true;
+            }
+            return false;
+          }).map((el) => `${el.tagName} ${(el.getAttribute("aria-label") ?? el.textContent).trim().slice(0, 40)}`);
+        });
+        if (out.length) problems.push(`${file}: out of its box: ${[...new Set(out)].slice(0, 5).join("; ")}`);
       } catch (e) {
         problems.push(`${file}: ${String(e).split("\n")[0]}`);
       }

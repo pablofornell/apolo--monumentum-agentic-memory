@@ -135,7 +135,7 @@ export function deleteWorkspace(w: Workspace) {
           go("settings", null, {}, { replace: true });
           refresh();
           toast(`The workspace ${name} is deleted.${inView ? " You see all workspaces now." : ""}`);
-          focusLater(".workspace-list [aria-current]");
+          focusLater(".workspace-change");
         }}
         goes={<><b>{name}</b> goes with <b>{count(entries, "entry", "entries")}</b>, <b>{count(pages, "page")}</b> and the retired ones, all changes, all sessions and its log. Nothing brings it back.</>}
         stays={<p>Other workspaces, <code>shared</code> and all keys. An agent that still opens <code>{name}</code> makes it again, empty.</p>}
